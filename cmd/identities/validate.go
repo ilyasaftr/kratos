@@ -81,6 +81,11 @@ type SchemaGetter = func(ctx context.Context, id string) (map[string]interface{}
 // 1. the swagger payload definition and
 // 2. the remote custom identity schema.
 func ValidateIdentity(cmd *cobra.Command, src, i string, getRemoteSchema SchemaGetter) error {
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	swaggerSchema, ok := schemas[createIdentityPath]
 	if !ok {
 		// add swagger schema
@@ -91,7 +96,7 @@ func ValidateIdentity(cmd *cobra.Command, src, i string, getRemoteSchema SchemaG
 		}
 
 		// compile swagger payload definition
-		swaggerSchema, err = schemaCompiler.Compile(cmd.Context(), createIdentityPath)
+		swaggerSchema, err = schemaCompiler.Compile(ctx, createIdentityPath)
 		if err != nil {
 			return errors.Wrap(err, "Could not compile the identity schema. This is an error with the binary you use and should be reported. Thanks ;)")
 		}
@@ -118,7 +123,7 @@ func ValidateIdentity(cmd *cobra.Command, src, i string, getRemoteSchema SchemaG
 
 	customSchema, ok := schemas[sid.String()]
 	if !ok {
-		ts, _, err := getRemoteSchema(cmd.Context(), sid.String())
+		ts, _, err := getRemoteSchema(ctx, sid.String())
 		if err != nil {
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "%s: Could not fetch schema with ID \"%s\": %s\n", src, sid.String(), err)
 			return cmdx.FailSilently(cmd)
@@ -129,7 +134,7 @@ func ValidateIdentity(cmd *cobra.Command, src, i string, getRemoteSchema SchemaG
 		}
 
 		// compile custom identity schema
-		customSchema, err = jsonschema.CompileString(cmd.Context(), "identity_traits.schema.json", string(sf))
+		customSchema, err = jsonschema.CompileString(ctx, "identity_traits.schema.json", string(sf))
 		if err != nil {
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "%s: Could not compile the traits schema: %s\n", src, err)
 			return cmdx.FailSilently(cmd)
