@@ -1,6 +1,6 @@
 module github.com/ory/mock
 
-go 1.26
+go 1.27.0
 
 require github.com/sirupsen/logrus v1.8.3
 
