@@ -50,7 +50,7 @@ const (
 	DefaultBrowserReturnURL                                  = "default_browser_return_url"
 	DefaultSQLiteMemoryDSN                                   = "sqlite://file::memory:?_fk=true"
 	DefaultPasswordHashingAlgorithm                          = "argon2"
-	DefaultCipherAlgorithm                                   = "noop"
+	DefaultCipherAlgorithm                                   = "xchacha20-poly1305"
 	UnknownVersion                                           = "unknown version"
 	ViperKeyDSN                                              = "dsn"
 	ViperKeyCourierSMTPURL                                   = "courier.smtp.connection_uri"
@@ -172,6 +172,7 @@ const (
 	ViperKeyHasherArgon2ConfigDedicatedMemory                = "hashers.argon2.dedicated_memory"
 	ViperKeyHasherBcryptCost                                 = "hashers.bcrypt.cost"
 	ViperKeyCipherAlgorithm                                  = "ciphers.algorithm"
+	ViperKeyCipherAllowInsecureNoop                          = "ciphers.allow_insecure_noop"
 	ViperKeyDatabaseCleanupSleepTables                       = "database.cleanup.sleep.tables"
 	ViperKeyDatabaseCleanupBatchSize                         = "database.cleanup.batch_size"
 	ViperKeyLinkLifespan                                     = "selfservice.methods.link.config.lifespan"
@@ -428,6 +429,9 @@ func New(ctx context.Context, l *logrusx.Logger, stdOutOrErr io.Writer, ctxer co
 
 	if !p.SkipValidation() {
 		if err := c.validateIdentitySchemas(ctx); err != nil {
+			return nil, err
+		}
+		if err := c.validateCipher(ctx); err != nil {
 			return nil, err
 		}
 		if fips140.Enabled() {
@@ -942,7 +946,7 @@ func ToCipherSecrets(secrets []string) [][32]byte {
 		return [][32]byte{}
 	}
 	result := make([][32]byte, len(cleanSecrets))
-	for n, s := range secrets {
+	for n, s := range cleanSecrets {
 		for k, v := range []byte(s) {
 			result[n][k] = v
 		}
@@ -1659,16 +1663,35 @@ func (p *Config) HasherPasswordHashingAlgorithm(ctx context.Context) string {
 }
 
 func (p *Config) CipherAlgorithm(ctx context.Context) string {
-	configValue := p.GetProvider(ctx).StringF(ViperKeyCipherAlgorithm, DefaultCipherAlgorithm)
-	switch configValue {
+	return p.GetProvider(ctx).StringF(ViperKeyCipherAlgorithm, DefaultCipherAlgorithm)
+}
+
+// CipherAllowInsecureNoop reports whether the operator explicitly opted in to
+// storing cipher-protected data (for example OIDC provider tokens) in
+// plaintext via the noop cipher. It defaults to false: noop is refused
+// unless this is set.
+func (p *Config) CipherAllowInsecureNoop(ctx context.Context) bool {
+	return p.GetProvider(ctx).BoolF(ViperKeyCipherAllowInsecureNoop, false)
+}
+
+// validateCipher fails closed on cipher misconfiguration instead of silently
+// storing sensitive data in plaintext: the noop algorithm requires an
+// explicit insecure opt-in, a real algorithm requires a usable
+// secrets.cipher key, and unknown algorithms are rejected.
+func (p *Config) validateCipher(ctx context.Context) error {
+	switch alg := p.CipherAlgorithm(ctx); alg {
 	case "noop":
-		return configValue
-	case "xchacha20-poly1305":
-		return configValue
-	case "aes":
-		fallthrough
+		if !p.CipherAllowInsecureNoop(ctx) {
+			return errors.New("`ciphers.algorithm` is `noop`, which stores sensitive data (such as OIDC provider tokens) in plaintext: set `ciphers.algorithm` to `xchacha20-poly1305` and provide a 32-character `secrets.cipher` secret, or explicitly set `ciphers.allow_insecure_noop` to `true` to accept plaintext storage")
+		}
+		return nil
+	case "xchacha20-poly1305", "aes":
+		if len(p.SecretsCipher(ctx)) == 0 {
+			return errors.Errorf("`ciphers.algorithm` is `%s` but no usable `secrets.cipher` secret is configured: provide at least one secret of exactly 32 characters", alg)
+		}
+		return nil
 	default:
-		return configValue
+		return errors.Errorf("unknown `ciphers.algorithm` %q: must be one of `xchacha20-poly1305`, `aes`, or `noop` (with `ciphers.allow_insecure_noop`)", alg)
 	}
 }
 

@@ -28,3 +28,7 @@ courier:
           subject: base64://UmVjb3ZlciBhY2Nlc3MgdG8geW91ciBhY2NvdW50
     # omit verification here to test templates override fallback
   template_override_path: "../../courier/template/courier/builtin/templates"
+
+secrets:
+  cipher:
+    - secret-thirty-two-character-long

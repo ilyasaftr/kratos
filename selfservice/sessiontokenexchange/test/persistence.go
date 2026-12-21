@@ -139,6 +139,35 @@ func TestPersister(ctx context.Context, p interface {
 			})
 		})
 
+		t.Run("suite=single-use", func(t *testing.T) {
+			t.Parallel()
+
+			t.Run("case=code can be redeemed exactly once", func(t *testing.T) {
+				t.Parallel()
+				params := newParams()
+
+				e, err := p.CreateSessionTokenExchanger(ctx, params.flowID)
+				require.NoError(t, err)
+				params.setCodes(e)
+				require.NoError(t, p.UpdateSessionOnExchanger(ctx, params.flowID, params.sessionID))
+
+				e, err = p.GetExchangerFromCode(ctx, params.initCode, params.returnToCode)
+				require.NoError(t, err)
+				assert.Equal(t, params.sessionID, e.SessionID.UUID)
+				assert.True(t, e.ConsumedAt.Valid)
+
+				_, err = p.GetExchangerFromCode(ctx, params.initCode, params.returnToCode)
+				assert.Error(t, err, "reused code must be rejected")
+
+				_, err = p.GetExchangerFromCodeAllowPending(ctx, params.initCode, params.returnToCode)
+				assert.Error(t, err, "consumed code must not be returned as pending")
+
+				_, found, err := p.CodeForFlow(ctx, params.flowID)
+				require.NoError(t, err)
+				assert.False(t, found)
+			})
+		})
+
 		t.Run("suite=GetExchangerFromCode", func(t *testing.T) {
 			t.Parallel()
 

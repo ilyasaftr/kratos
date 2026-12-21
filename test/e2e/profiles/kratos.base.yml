@@ -5,6 +5,8 @@ log:
 secrets:
   cookie:
     - PLEASE-CHANGE-ME-I-AM-VERY-INSECURE
+  cipher:
+    - secret-thirty-two-character-long
 
 selfservice:
   default_browser_return_url: http://localhost:4455/

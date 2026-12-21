@@ -5,6 +5,7 @@ package sql
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"time"
 
@@ -40,17 +41,36 @@ func (p *Persister) CreateSessionTokenExchanger(ctx context.Context, flowID uuid
 		FlowID:       flowID,
 		InitCode:     randx.MustString(64, randx.AlphaNum),
 		ReturnToCode: randx.MustString(64, randx.AlphaNum),
+		ExpiresAt:    sql.NullTime{Time: time.Now().UTC().Add(sessiontokenexchange.PendingTTL), Valid: true},
 	}
 
 	return e, p.GetConnection(ctx).Create(e)
 }
 
+// GetExchangerFromCode redeems a code exactly once: the consume update only
+// matches an unconsumed, unexpired code with a session attached, so expired
+// or already-redeemed codes (including concurrent redemption attempts) are
+// rejected.
 func (p *Persister) GetExchangerFromCode(ctx context.Context, initCode string, returnToCode string) (e *sessiontokenexchange.Exchanger, err error) {
 	ctx, span := p.r.Tracer(ctx).Tracer().Start(ctx, "persistence.sql.GetExchangerFromCode")
 	defer otelx.End(span, &err)
 
-	e = new(sessiontokenexchange.Exchanger)
 	conn := p.GetConnection(ctx)
+	now := time.Now().UTC()
+	//#nosec G201 -- TableName is static
+	count, err := conn.RawQuery(fmt.Sprintf(
+		`UPDATE %s SET consumed_at = ?, updated_at = ? WHERE nid = ? AND init_code = ? AND init_code <> '' AND return_to_code = ? AND return_to_code <> '' AND session_id IS NOT NULL AND consumed_at IS NULL AND expires_at > ? %s`,
+		conn.Dialect.Quote(new(sessiontokenexchange.Exchanger).TableName()),
+		updateLimitClause(conn),
+	), now, now, p.NetworkID(ctx), initCode, returnToCode, now).ExecWithCount()
+	if err != nil {
+		return nil, sqlcon.HandleError(err)
+	}
+	if count == 0 {
+		return nil, errors.WithStack(sqlcon.ErrNoRows())
+	}
+
+	e = new(sessiontokenexchange.Exchanger)
 	if err = conn.Where(`
 nid = ? AND
 init_code = ? AND init_code <> '' AND
@@ -63,6 +83,9 @@ session_id IS NOT NULL`,
 	return e, nil
 }
 
+// GetExchangerFromCodeAllowPending looks up a code without consuming it, for
+// reporting flow errors while no session exists yet. Expired or consumed
+// codes are not returned.
 func (p *Persister) GetExchangerFromCodeAllowPending(ctx context.Context, initCode string, returnToCode string) (e *sessiontokenexchange.Exchanger, err error) {
 	ctx, span := p.r.Tracer(ctx).Tracer().Start(ctx, "persistence.sql.GetExchangerFromCodeAllowPending")
 	defer otelx.End(span, &err)
@@ -72,25 +95,58 @@ func (p *Persister) GetExchangerFromCodeAllowPending(ctx context.Context, initCo
 	if err = conn.Where(`
 nid = ? AND
 init_code = ? AND init_code <> '' AND
-return_to_code = ? AND return_to_code <> ''`,
-		p.NetworkID(ctx), initCode, returnToCode).First(e); err != nil {
+return_to_code = ? AND return_to_code <> '' AND
+consumed_at IS NULL AND
+expires_at > ?`,
+		p.NetworkID(ctx), initCode, returnToCode, time.Now().UTC()).First(e); err != nil {
 		return nil, sqlcon.HandleError(err)
 	}
 
 	return e, nil
 }
 
+// UpdateSessionOnExchanger attaches the session and shortens the code's
+// remaining lifetime to the redemption window. It refuses expired or
+// consumed codes and never rebinds a code to a different session; repeating
+// the call with the same session is a no-op that does not extend the window.
 func (p *Persister) UpdateSessionOnExchanger(ctx context.Context, flowID uuid.UUID, sessionID uuid.UUID) (err error) {
 	ctx, span := p.r.Tracer(ctx).Tracer().Start(ctx, "persistence.sql.UpdateSessionOnExchanger")
 	defer otelx.End(span, &err)
 
 	conn := p.GetConnection(ctx)
-	query := fmt.Sprintf("UPDATE %s SET session_id = ? WHERE flow_id = ? AND nid = ? %s",
+	now := time.Now().UTC()
+	//#nosec G201 -- TableName is static
+	// expires_at is assigned before session_id because MySQL evaluates SET
+	// assignments left to right: the CASE must see the previous session_id.
+	query := fmt.Sprintf("UPDATE %s SET expires_at = CASE WHEN session_id IS NULL THEN ? ELSE expires_at END, session_id = ?, updated_at = ? WHERE flow_id = ? AND nid = ? AND consumed_at IS NULL AND expires_at > ? AND (session_id IS NULL OR session_id = ?) %s",
 		conn.Dialect.Quote(new(sessiontokenexchange.Exchanger).TableName()),
 		updateLimitClause(conn),
 	)
 
-	return sqlcon.HandleError(conn.RawQuery(query, sessionID, flowID, p.NetworkID(ctx)).Exec())
+	count, err := conn.RawQuery(query, now.Add(sessiontokenexchange.RedemptionTTL), sessionID, now, flowID, p.NetworkID(ctx), now, sessionID).ExecWithCount()
+	if err != nil {
+		return sqlcon.HandleError(err)
+	}
+	if count == 0 {
+		// No exchanger for this flow is not an error (callers probe with
+		// CodeForFlow first); an existing but expired, consumed, or
+		// differently-bound code is.
+		var existing sessiontokenexchange.Exchanger
+		if err := conn.Where("flow_id = ? AND nid = ?", flowID, p.NetworkID(ctx)).First(&existing); err != nil {
+			if errors.Is(sqlcon.HandleError(err), sqlcon.ErrNoRows()) {
+				return nil
+			}
+			return sqlcon.HandleError(err)
+		}
+		// MySQL reports zero affected rows for a no-change update, so an
+		// idempotent repeat with the same session can land here.
+		if !existing.ConsumedAt.Valid && existing.ExpiresAt.Valid && existing.ExpiresAt.Time.After(now) &&
+			existing.SessionID.Valid && existing.SessionID.UUID == sessionID {
+			return nil
+		}
+		return errors.WithStack(sqlcon.ErrNoRows())
+	}
+	return nil
 }
 
 func (p *Persister) CodeForFlow(ctx context.Context, flowID uuid.UUID) (codes *sessiontokenexchange.Codes, found bool, err error) {
@@ -99,7 +155,7 @@ func (p *Persister) CodeForFlow(ctx context.Context, flowID uuid.UUID) (codes *s
 
 	var e sessiontokenexchange.Exchanger
 	switch err = sqlcon.HandleError(p.GetConnection(ctx).
-		Where("flow_id = ? AND nid = ? AND init_code <> '' and return_to_code <> ''", flowID, p.NetworkID(ctx)).
+		Where("flow_id = ? AND nid = ? AND init_code <> '' and return_to_code <> '' AND consumed_at IS NULL AND expires_at > ?", flowID, p.NetworkID(ctx), time.Now().UTC()).
 		First(&e)); {
 	case err == nil:
 		return &sessiontokenexchange.Codes{
@@ -118,24 +174,25 @@ func (p *Persister) MoveToNewFlow(ctx context.Context, oldFlow, newFlow uuid.UUI
 	defer otelx.End(span, &err)
 
 	conn := p.GetConnection(ctx)
-	query := fmt.Sprintf("UPDATE %s SET flow_id = ? WHERE flow_id = ? AND nid = ? %s",
+	//#nosec G201 -- TableName is static
+	query := fmt.Sprintf("UPDATE %s SET flow_id = ? WHERE flow_id = ? AND nid = ? AND consumed_at IS NULL AND expires_at > ? %s",
 		conn.Dialect.Quote(new(sessiontokenexchange.Exchanger).TableName()),
 		updateLimitClause(conn),
 	)
 
-	return sqlcon.HandleError(conn.RawQuery(query, newFlow, oldFlow, p.NetworkID(ctx)).Exec())
+	return sqlcon.HandleError(conn.RawQuery(query, newFlow, oldFlow, p.NetworkID(ctx), time.Now().UTC()).Exec())
 }
 
 func (p *Persister) DeleteExpiredExchangers(ctx context.Context, at time.Time, limit int) error {
-	expiredAfter := at.Add(1 * time.Hour)
 	conn := p.GetConnection(ctx)
 
 	//#nosec G201 -- TableName is static
 	err := conn.RawQuery(fmt.Sprintf(
-		"DELETE FROM %[1]s WHERE id in (SELECT id FROM (SELECT id FROM %[1]s c WHERE created_at <= ? and nid = ? ORDER BY created_at ASC LIMIT ?) AS s)",
+		"DELETE FROM %[1]s WHERE id in (SELECT id FROM (SELECT id FROM %[1]s c WHERE (expires_at <= ? OR (expires_at IS NULL AND created_at <= ?)) and nid = ? ORDER BY created_at ASC LIMIT ?) AS s)",
 		sessiontokenexchange.Exchanger{}.TableName(),
 	),
-		expiredAfter,
+		at,
+		at.Add(-sessiontokenexchange.PendingTTL),
 		p.NetworkID(ctx),
 		limit,
 	).Exec()

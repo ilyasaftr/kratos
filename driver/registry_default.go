@@ -535,13 +535,19 @@ func (m *RegistryDefault) SessionHandler() *session.Handler {
 
 func (m *RegistryDefault) Cipher(ctx context.Context) cipher.Cipher {
 	return m.crypter.Get(func() cipher.Cipher {
-		switch m.c.CipherAlgorithm(ctx) {
+		switch alg := m.c.CipherAlgorithm(ctx); alg {
 		case "xchacha20-poly1305":
 			return cipher.NewCryptChaCha20(m.Config())
 		case "aes":
 			return cipher.NewCryptAES(m.Config())
+		case "noop":
+			if !m.c.CipherAllowInsecureNoop(ctx) {
+				m.l.Logger.Fatal("ciphers.algorithm is noop without ciphers.allow_insecure_noop=true: refusing to store sensitive data in plaintext")
+			}
+			m.l.Logger.Warning("ciphers.allow_insecure_noop is set: sensitive data will be stored in plaintext (noop cipher)")
+			return cipher.NewNoop()
 		default:
-			m.l.Logger.Warning("No encryption configuration found. The default algorithm (noop) will be used, resulting in sensitive data being stored in plaintext")
+			m.l.Logger.Fatalf("unknown ciphers.algorithm %q: refusing to fall back to plaintext storage", alg)
 			return cipher.NewNoop()
 		}
 	})

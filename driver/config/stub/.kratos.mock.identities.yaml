@@ -14,3 +14,7 @@ identity:
 courier:
   smtp:
     connection_uri: smtp://foo:bar@baz/
+
+secrets:
+  cipher:
+    - secret-thirty-two-character-long
