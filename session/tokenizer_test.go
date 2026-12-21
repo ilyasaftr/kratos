@@ -6,10 +6,12 @@ package session_test
 import (
 	"context"
 	_ "embed"
+	"encoding/json"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/go-jose/go-jose/v4"
 	"github.com/gofrs/uuid"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/lestrrat-go/jwx/v2/jwk"
@@ -32,6 +34,9 @@ var es256Key []byte
 
 //go:embed stub/jwk.es512.json
 var es512Key []byte
+
+//go:embed stub/jwk.mldsa44.json
+var mldsa44Key []byte
 
 func validateTokenized(t *testing.T, raw string, key []byte) *jwt.Token {
 	token, err := jwt.Parse(
@@ -155,6 +160,35 @@ func TestTokenizer(t *testing.T) {
 
 		// This should fail because the identity does not have an external ID set.
 		require.Error(t, tkn.TokenizeSession(ctx, tid, s2))
+	})
+
+	// Post-quantum session JWTs: an AKP ML-DSA-44 key in the
+	// template's jwks_url signs the tokenized session, mirroring
+	// Ory Enterprise v26.4.30. No other configuration changes.
+	t.Run("case=mldsa44-without-jsonnet", func(t *testing.T) {
+		tid := "mldsa44-no-template"
+		ctx := setTokenizeConfig(t.Context(), tid, "jwk.mldsa44.json", "")
+
+		require.NoError(t, tkn.TokenizeSession(ctx, tid, s))
+
+		var set jose.JSONWebKeySet
+		require.NoError(t, json.Unmarshal(mldsa44Key, &set))
+		parsed, err := jose.ParseSigned(s.Tokenized, []jose.SignatureAlgorithm{jose.MLDSA44})
+		require.NoError(t, err)
+		require.Len(t, parsed.Signatures, 1)
+		assert.Equal(t, "ML-DSA-44", parsed.Signatures[0].Header.Algorithm)
+		assert.Equal(t, "mldsa44-tokenizer-test", parsed.Signatures[0].Header.KeyID)
+
+		payload, err := parsed.Verify(set.Keys[0].Public())
+		require.NoError(t, err)
+		var claims map[string]any
+		require.NoError(t, json.Unmarshal(payload, &claims))
+		assert.Equal(t, i.ID.String(), claims["sub"])
+		assert.Equal(t, s.ID.String(), claims["sid"])
+		assert.NotEmpty(t, claims["jti"])
+		assert.EqualValues(t, nowDate.Add(time.Minute).Unix(), claims["exp"])
+		// ML-DSA-44 signature segment alone is ~3.2 KiB base64url.
+		assert.Greater(t, len(s.Tokenized), 3000)
 	})
 
 	t.Run("case=rs512-with-broken-keyfile", func(t *testing.T) {

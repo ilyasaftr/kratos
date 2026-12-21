@@ -98,6 +98,13 @@ func (g *ProviderGenericOIDC) AuthCodeURLOptions(r ider) []oauth2.AuthCodeOption
 }
 
 func (g *ProviderGenericOIDC) verifyAndDecodeClaimsWithProvider(ctx context.Context, provider *gooidc.Provider, raw string) (*Claims, error) {
+	// Post-quantum ID tokens (ML-DSA-44/65/87) are verified with
+	// go-jose; go-oidc only knows the classical algorithms. See
+	// provider_generic_mldsa.go.
+	if alg, kid, err := idTokenAlgorithm(raw); err == nil && isMLDSAAlgorithm(alg) {
+		return g.verifyMLDSAIDToken(ctx, raw, alg, kid)
+	}
+
 	token, err := provider.VerifierContext(g.withHTTPClientContext(ctx), &gooidc.Config{ClientID: g.config.ClientID}).Verify(ctx, raw)
 	if err != nil {
 		return nil, errors.WithStack(herodot.ErrBadRequest().WithReasonf("%s", err))
@@ -158,7 +165,7 @@ func (g *ProviderGenericOIDC) claimsFromUserInfo(ctx context.Context, exchange *
 	// UserInfo Response MUST be verified to exactly match the sub Claim in the ID
 	// Token; if they do not match, the UserInfo Response values MUST NOT be used.
 	// See https://openid.net/specs/openid-connect-core-1_0.html#UserInfoResponse
-	idToken, err := g.verifiedIDToken(ctx, exchange)
+	idToken, err := g.verifiedIDTokenClaims(ctx, exchange)
 	if err != nil {
 		return nil, err
 	}
@@ -204,16 +211,11 @@ func (g *ProviderGenericOIDC) idTokenAndProvider(ctx context.Context, exchange *
 	return p, raw, nil
 }
 
-func (g *ProviderGenericOIDC) verifiedIDToken(ctx context.Context, exchange *oauth2.Token) (*gooidc.IDToken, error) {
+func (g *ProviderGenericOIDC) verifiedIDTokenClaims(ctx context.Context, exchange *oauth2.Token) (*Claims, error) {
 	p, raw, err := g.idTokenAndProvider(ctx, exchange)
 	if err != nil {
 		return nil, err
 	}
 
-	token, err := p.VerifierContext(g.withHTTPClientContext(ctx), &gooidc.Config{ClientID: g.config.ClientID}).Verify(ctx, raw)
-	if err != nil {
-		return nil, errors.WithStack(herodot.ErrBadRequest().WithReasonf("%s", err))
-	}
-
-	return token, nil
+	return g.verifyAndDecodeClaimsWithProvider(ctx, p, raw)
 }
