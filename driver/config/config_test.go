@@ -968,6 +968,7 @@ func TestIdentitySchemaValidation(t *testing.T) {
 		Courier          map[string]map[string]string `json:"courier"`
 		DSN              string                       `json:"dsn"`
 		Identity         *identity                    `json:"identity"`
+		Secrets          map[string][]string          `json:"secrets"`
 	}
 
 	setup := func(t *testing.T, file string) *configFile {
@@ -984,6 +985,9 @@ func TestIdentitySchemaValidation(t *testing.T) {
 				},
 			},
 			DSN: "memory",
+			Secrets: map[string][]string{
+				"cipher": {"secret-thirty-two-character-long"},
+			},
 			Identity: &identity{
 				Schemas: []map[string]string{{"id": "default", "url": "base64://" + base64.StdEncoding.EncodeToString(identityTest)}},
 			},

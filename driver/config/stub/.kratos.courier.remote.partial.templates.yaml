@@ -24,3 +24,7 @@ courier:
         email:
           subject: base64://VmVyaWZpY2F0aW9uIEVtYWls
   template_override_path: "../../courier/template/courier/builtin/templates"
+
+secrets:
+  cipher:
+    - secret-thirty-two-character-long

@@ -2906,10 +2906,16 @@
       "properties": {
         "algorithm": {
           "title": "ciphering algorithm",
-          "description": "One of the values: noop, aes, xchacha20-poly1305",
+          "description": "One of the values: xchacha20-poly1305 (default), aes, noop. noop stores sensitive data in plaintext and is refused unless ciphers.allow_insecure_noop is true. A real algorithm requires a 32-character secrets.cipher secret.",
           "type": "string",
-          "default": "noop",
+          "default": "xchacha20-poly1305",
           "enum": ["noop", "aes", "xchacha20-poly1305"]
+        },
+        "allow_insecure_noop": {
+          "title": "Allow insecure noop cipher",
+          "description": "Explicitly accept plaintext storage of cipher-protected data (such as OIDC provider tokens) when ciphers.algorithm is noop. Defaults to false; noop is refused without this opt-in.",
+          "type": "boolean",
+          "default": false
         }
       }
     },

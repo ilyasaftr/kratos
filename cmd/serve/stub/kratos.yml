@@ -62,6 +62,8 @@ secrets:
     - PLEASE-CHANGE-ME-I-AM-VERY-INSECURE
   pagination:
     - "test pagination secret"
+  cipher:
+    - secret-thirty-two-character-long
 
 hashers:
   argon2:
