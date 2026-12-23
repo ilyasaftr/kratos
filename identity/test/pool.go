@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -4244,6 +4245,222 @@ func TestPool(ctx context.Context, p persistence.Persister, m *identity.Manager,
 				assert.Equal(t, before, identifierRows(t, p, c.ID))
 			})
 		})
+		t.Run("case=UpdateCredentialsConfig creates the row on first enrollment", func(t *testing.T) {
+			t.Parallel()
+
+			// The stand-in config stores a set of keys, like the derived
+			// identifiers suite; the credential type is passkey because
+			// first-enrollment creation exists for passkey/webauthn settings.
+			deriveKeys := func(cfg []byte) ([]string, error) {
+				var parsed struct {
+					Keys []string `json:"keys"`
+				}
+				if err := json.Unmarshal(cfg, &parsed); err != nil {
+					return nil, err
+				}
+				return parsed.Keys, nil
+			}
+			errDuplicateKey := errors.New("key already registered")
+			appendKey := func(key string) func(cfg []byte) ([]byte, error) {
+				return func(cfg []byte) ([]byte, error) {
+					keys, err := deriveKeys(cfg)
+					if err != nil {
+						return nil, err
+					}
+					if slices.Contains(keys, key) {
+						return nil, errDuplicateKey
+					}
+					return json.Marshal(map[string][]string{"keys": append(keys, key)})
+				}
+			}
+			newBareIdentity := func(t *testing.T, p persistence.Persister) *identity.Identity {
+				t.Helper()
+				id := identity.NewIdentity("default")
+				require.NoError(t, p.CreateIdentity(ctx, id))
+				return id
+			}
+			passkeyCreds := func(t *testing.T, p persistence.Persister, identityID uuid.UUID) (identity.Credentials, bool) {
+				t.Helper()
+				reloaded, err := p.GetIdentityConfidential(ctx, identityID)
+				require.NoError(t, err)
+				c, ok := reloaded.GetCredentials(identity.CredentialsTypePasskey)
+				if !ok {
+					return identity.Credentials{}, false
+				}
+				return *c, true
+			}
+
+			t.Run("concurrent first enrollments all survive in one row", func(t *testing.T) {
+				t.Parallel()
+
+				_, p := testhelpers.NewNetwork(t, ctx, p)
+				id := newBareIdentity(t, p)
+
+				const n = 8
+				var wg sync.WaitGroup
+				for i := range n {
+					wg.Go(func() {
+						err := p.UpdateCredentialsConfig(ctx, id.ID, identity.CredentialsTypePasskey,
+							appendKey(fmt.Sprintf("first-key-%d", i)),
+							identity.WithCreateIfMissing(1),
+							identity.WithMergedDerivedIdentifiers(deriveKeys))
+						assert.NoError(t, err)
+					})
+				}
+				wg.Wait()
+
+				c, ok := passkeyCreds(t, p, id.ID)
+				require.True(t, ok, "the credential row must have been created")
+				assert.Equal(t, 1, c.Version, "the created row carries the requested config-schema version")
+				assert.Len(t, gjsonStrings(c.Config, "keys"), n, "no concurrent first enrollment may be lost")
+				assert.Len(t, c.Identifiers, n, "every enrollment's identifier must survive the merge")
+			})
+
+			t.Run("concurrent enrollment of the same key fails once", func(t *testing.T) {
+				t.Parallel()
+
+				_, p := testhelpers.NewNetwork(t, ctx, p)
+				id := newBareIdentity(t, p)
+
+				errs := make([]error, 2)
+				var wg sync.WaitGroup
+				for i := range errs {
+					wg.Go(func() {
+						errs[i] = p.UpdateCredentialsConfig(ctx, id.ID, identity.CredentialsTypePasskey,
+							appendKey("same-key"),
+							identity.WithCreateIfMissing(1),
+							identity.WithMergedDerivedIdentifiers(deriveKeys))
+					})
+				}
+				wg.Wait()
+
+				var succeeded, duplicated int
+				for _, err := range errs {
+					switch {
+					case err == nil:
+						succeeded++
+					case errors.Is(err, errDuplicateKey):
+						duplicated++
+					default:
+						t.Errorf("unexpected error: %v", err)
+					}
+				}
+				assert.Equal(t, 1, succeeded, "exactly one enrollment may succeed")
+				assert.Equal(t, 1, duplicated, "the other must observe the duplicate inside the lock")
+
+				c, ok := passkeyCreds(t, p, id.ID)
+				require.True(t, ok)
+				assert.Equal(t, []string{"same-key"}, gjsonStrings(c.Config, "keys"))
+				assert.Equal(t, []string{"same-key"}, c.Identifiers)
+			})
+
+			t.Run("mutate error on a missing row creates nothing", func(t *testing.T) {
+				t.Parallel()
+
+				_, p := testhelpers.NewNetwork(t, ctx, p)
+				id := newBareIdentity(t, p)
+
+				bang := errors.New("mutate failed")
+				err := p.UpdateCredentialsConfig(ctx, id.ID, identity.CredentialsTypePasskey,
+					func([]byte) ([]byte, error) { return nil, bang },
+					identity.WithCreateIfMissing(1))
+				require.ErrorIs(t, err, bang)
+
+				_, ok := passkeyCreds(t, p, id.ID)
+				assert.False(t, ok, "a failed first enrollment must not leave a credential row")
+			})
+
+			t.Run("missing row without create option is ErrNoRows and mutate does not run", func(t *testing.T) {
+				t.Parallel()
+
+				_, p := testhelpers.NewNetwork(t, ctx, p)
+				id := newBareIdentity(t, p)
+
+				mutated := false
+				err := p.UpdateCredentialsConfig(ctx, id.ID, identity.CredentialsTypePasskey,
+					func(cfg []byte) ([]byte, error) {
+						mutated = true
+						return cfg, nil
+					})
+				require.ErrorIs(t, err, sqlcon.ErrNoRows())
+				assert.False(t, mutated)
+			})
+
+			t.Run("create on another network is ErrNoRows and mutate does not run", func(t *testing.T) {
+				t.Parallel()
+
+				_, pA := testhelpers.NewNetwork(t, ctx, p)
+				id := newBareIdentity(t, pA)
+
+				_, pB := testhelpers.NewNetwork(t, ctx, p)
+				mutated := false
+				err := pB.UpdateCredentialsConfig(ctx, id.ID, identity.CredentialsTypePasskey,
+					func(cfg []byte) ([]byte, error) {
+						mutated = true
+						return appendKey("cross-network-key")(cfg)
+					},
+					identity.WithCreateIfMissing(1))
+				require.ErrorIs(t, err, sqlcon.ErrNoRows())
+				assert.False(t, mutated)
+
+				_, ok := passkeyCreds(t, pA, id.ID)
+				assert.False(t, ok, "no row may be created for an identity on another network")
+			})
+
+			t.Run("nil config deletes the row and its identifiers, then recreates", func(t *testing.T) {
+				t.Parallel()
+
+				_, p := testhelpers.NewNetwork(t, ctx, p)
+				id := newBareIdentity(t, p)
+
+				require.NoError(t, p.UpdateCredentialsConfig(ctx, id.ID, identity.CredentialsTypePasskey,
+					appendKey("delete-me"),
+					identity.WithCreateIfMissing(1),
+					identity.WithMergedDerivedIdentifiers(deriveKeys)))
+				_, ok := passkeyCreds(t, p, id.ID)
+				require.True(t, ok)
+
+				require.NoError(t, p.UpdateCredentialsConfig(ctx, id.ID, identity.CredentialsTypePasskey,
+					func([]byte) ([]byte, error) { return nil, nil },
+					identity.WithCreateIfMissing(1)))
+				_, ok = passkeyCreds(t, p, id.ID)
+				assert.False(t, ok, "removing the last credential deletes the row")
+
+				// The identifier is free again and first enrollment works
+				// after the delete.
+				require.NoError(t, p.UpdateCredentialsConfig(ctx, id.ID, identity.CredentialsTypePasskey,
+					appendKey("delete-me"),
+					identity.WithCreateIfMissing(1),
+					identity.WithMergedDerivedIdentifiers(deriveKeys)))
+				c, ok := passkeyCreds(t, p, id.ID)
+				require.True(t, ok)
+				assert.Equal(t, []string{"delete-me"}, c.Identifiers)
+			})
+
+			t.Run("merged identifiers keep stored rows the derived set omits", func(t *testing.T) {
+				t.Parallel()
+
+				_, p := testhelpers.NewNetwork(t, ctx, p)
+				id := newBareIdentity(t, p)
+
+				for _, key := range []string{"handle-a", "handle-b"} {
+					require.NoError(t, p.UpdateCredentialsConfig(ctx, id.ID, identity.CredentialsTypePasskey,
+						appendKey(key),
+						identity.WithCreateIfMissing(1),
+						// Derive only the newest key, like the passkey
+						// settings flow deriving the latest user handle.
+						identity.WithMergedDerivedIdentifiers(func([]byte) ([]string, error) {
+							return []string{key}, nil
+						})))
+				}
+
+				c, ok := passkeyCreds(t, p, id.ID)
+				require.True(t, ok)
+				assert.ElementsMatch(t, []string{"handle-a", "handle-b"}, c.Identifiers,
+					"earlier handles must keep resolving")
+			})
+		})
+
 	}
 }
 
