@@ -142,7 +142,15 @@ func (s *CookieStore) Get(r *http.Request, name string) (*sessions.Session, erro
 }
 
 func (s *CookieStore) GetExact(r *http.Request, name string, matcher sessions.Matcher) (*sessions.Session, error) {
-	return s.NewExact(r, name, matcher)
+	reg := registry(r)
+	if sess, ok := reg.sessions[name]; ok && matcher(sess) {
+		return sess, nil
+	}
+	sess, err := s.NewExact(r, name, matcher)
+	if err == nil {
+		reg.sessions[name] = sess
+	}
+	return sess, err
 }
 
 func (s *CookieStore) New(r *http.Request, name string) (*sessions.Session, error) {
