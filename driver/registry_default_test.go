@@ -1038,6 +1038,7 @@ func TestContinuityCookieManager(t *testing.T) {
 
 		// Tampering must fail authentication.
 		tampered := *cookie
+		tampered.Secure, tampered.HttpOnly, tampered.SameSite = true, true, http.SameSiteLaxMode
 		tampered.Value = cookie.Value[:len(cookie.Value)-2] + "AA"
 		_, err = readCookie(t, reg.ContinuityCookieManager(ctx), &tampered)
 		require.Error(t, err)
