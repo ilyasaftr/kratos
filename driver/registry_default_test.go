@@ -1070,7 +1070,7 @@ func TestContinuityCookieManager(t *testing.T) {
 		encoded, err := legacy.Encode(continuity.CookieName, map[any]any{"value": sensitiveValue})
 		require.NoError(t, err)
 
-		sess, err := readCookie(t, reg.ContinuityCookieManager(ctx), &http.Cookie{Name: continuity.CookieName, Value: encoded})
+		sess, err := readCookie(t, reg.ContinuityCookieManager(ctx), &http.Cookie{Name: continuity.CookieName, Value: encoded, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 		require.Error(t, err)
 		assert.NotEqual(t, sensitiveValue, sess.Values["value"])
 	})

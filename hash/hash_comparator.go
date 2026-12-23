@@ -101,7 +101,7 @@ func decodePbkdf2Hash(encodedHash string) (p *pbkdf2Params, salt, hash []byte, e
 	if err != nil {
 		return nil, nil, nil, errors.WithStack(ErrInvalidHash)
 	}
-	if uint32(len(hash)) != p.KeyLength {
+	if len(hash) != int(p.KeyLength) {
 		return nil, nil, nil, errors.WithStack(ErrInvalidHash)
 	}
 	return p, salt, hash, nil

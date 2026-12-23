@@ -78,5 +78,5 @@ func (h *Pbkdf2) Understands(hash []byte) bool {
 	conf := h.c.Config().HasherPbkdf2(context.Background())
 	return p.Iterations >= conf.Iterations &&
 		p.KeyLength >= conf.KeyLength &&
-		uint32(len(salt)) >= conf.SaltLength
+		len(salt) >= int(conf.SaltLength)
 }

@@ -78,7 +78,7 @@ func (s *CookieStore) encode(name string, values map[interface{}]interface{}) (s
 	if err != nil {
 		return "", errors.WithStack(err)
 	}
-	sealed := gcm.Seal(nil, nil, plain, []byte(name))
+	sealed := gcm.Seal(nil, nil, plain, []byte(name)) // #nosec G407 -- NewGCMWithRandomNonce generates the nonce internally
 	return base64.RawURLEncoding.EncodeToString(sealed), nil
 }
 
