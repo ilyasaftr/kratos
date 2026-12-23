@@ -24,20 +24,15 @@ func UpgradeWebAuthnCredentials(i *Identity, c *Credentials) (err error) {
 
 	version := c.Version
 	if version == 0 {
-		if gjson.GetBytes(c.Config, "user_handle").String() == "" {
-			id, err := json.Marshal(i.ID[:])
-			if err != nil {
-				return errors.WithStack(err)
-			}
-
-			c.Config, err = sjson.SetRawBytes(c.Config, "user_handle", id)
-			if err != nil {
-				return errors.WithStack(err)
-			}
+		// The user handle lives on each credential, never on the config.
+		// Drop any stray config-level handle instead of carrying it over;
+		// handles are never synthesized from the identity ID.
+		c.Config, err = sjson.DeleteBytes(c.Config, "user_handle")
+		if err != nil {
+			return errors.WithStack(err)
 		}
 
 		index := -1
-		var err error
 		gjson.GetBytes(c.Config, "credentials").ForEach(func(_, value gjson.Result) bool {
 			index++
 

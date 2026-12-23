@@ -897,7 +897,8 @@ func TestPool(ctx context.Context, p persistence.Persister, m *identity.Manager,
 			require.NoError(t, err)
 			c := actual.GetCredentialsOr(identity.CredentialsTypeWebAuthn, &identity.Credentials{})
 			assert.True(t, gjson.GetBytes(c.Config, "credentials.0.is_passwordless").Exists())
-			assert.Equal(t, base64.StdEncoding.EncodeToString(expected.ID[:]), gjson.GetBytes(c.Config, "user_handle").String())
+			assert.False(t, gjson.GetBytes(c.Config, "user_handle").Exists(),
+				"migration must not synthesize a config-level user handle from the identity ID")
 		})
 
 		t.Run("case=create and keep set values", func(t *testing.T) {
@@ -1489,12 +1490,16 @@ func TestPool(ctx context.Context, p persistence.Persister, m *identity.Manager,
 			})
 		})
 
-		t.Run("case=find identity by its webauthn credential user handle", func(t *testing.T) {
+		t.Run("case=find identity by its passkey credential user handle identifier", func(t *testing.T) {
+			// Passkey login resolves the identity through the credential
+			// identifier rows, which hold exactly the per-credential user
+			// handles. There is no config-level handle lookup.
+			userHandle := "find-passkey-user-handle-identifier"
 			expected := identity.NewIdentity("")
-			expected.SetCredentials(identity.CredentialsTypeWebAuthn, identity.Credentials{
-				Type:        identity.CredentialsTypeWebAuthn,
-				Identifiers: []string{"find-webauth-user-handle-identifier@ory.sh"},
-				Config: sqlxx.JSONRawMessage(`{
+			expected.SetCredentials(identity.CredentialsTypePasskey, identity.Credentials{
+				Type:        identity.CredentialsTypePasskey,
+				Identifiers: []string{userHandle},
+				Config: sqlxx.JSONRawMessage(fmt.Sprintf(`{
   "credentials": [
     {
       "added_at": "2024-02-13T10:36:16Z",
@@ -1507,27 +1512,25 @@ func TestPool(ctx context.Context, p persistence.Persister, m *identity.Manager,
       "display_name": "Yubikey",
       "id": "f2uGd/Bg1rGcGXtYp4MT4WcN+eA=",
       "is_passwordless": true,
-      "public_key": "pQECAyYgASFYIBkNvUxvjdhuA36FworTmS/rxZR1I+NyRWBpoTYY/R+CIlggw+gFFrFoEi+rS82zq7+tDHAukBUJcFpQ7Z3NLBZH5vk="
+      "public_key": "pQECAyYgASFYIBkNvUxvjdhuA36FworTmS/rxZR1I+NyRWBpoTYY/R+CIlggw+gFFrFoEi+rS82zq7+tDHAukBUJcFpQ7Z3NLBZH5vk=",
+      "user_handle": %q
     }
-  ],
-  "user_handle": "51z80nYJTSGmr6UBe1VGLg=="
-}`),
+  ]
+}`, base64.StdEncoding.EncodeToString([]byte(userHandle)))),
 			})
 			expected.Traits = identity.Traits(`{}`)
-			userHandle := x.Must(base64.StdEncoding.DecodeString("51z80nYJTSGmr6UBe1VGLg=="))
 
 			require.NoError(t, p.CreateIdentity(ctx, expected))
 			createdIDs = append(createdIDs, expected.ID)
 
-			actual, err := p.FindIdentityByWebauthnUserHandle(ctx, userHandle)
+			actual, creds, err := p.FindByCredentialsIdentifier(ctx, identity.CredentialsTypePasskey, userHandle)
 			require.NoError(t, err)
-
-			expected.Credentials = nil
-			assertEqual(t, expected, actual)
+			assert.Equal(t, expected.ID, actual.ID)
+			assert.Equal(t, []string{userHandle}, creds.Identifiers)
 
 			t.Run("not if on another network", func(t *testing.T) {
 				_, p := testhelpers.NewNetwork(t, ctx, p)
-				_, err = p.FindIdentityByWebauthnUserHandle(ctx, userHandle)
+				_, _, err := p.FindByCredentialsIdentifier(ctx, identity.CredentialsTypePasskey, userHandle)
 				require.ErrorIs(t, err, sqlcon.ErrNoRows())
 			})
 		})
@@ -1909,7 +1912,7 @@ func TestPool(ctx context.Context, p persistence.Persister, m *identity.Manager,
 							require.NoError(t, err)
 							ec := expected.Credentials[ct]
 							ec.Identifiers = []string{strings.ToLower(caseSensitive)}
-							assertx.EqualAsJSONExcept(t, ec, creds, []string{"created_at", "updated_at", "id", "config.user_handle", "config.credentials", "version"})
+							assertx.EqualAsJSONExcept(t, ec, creds, []string{"created_at", "updated_at", "id", "config.credentials", "version"})
 							assertx.EqualAsJSONExcept(t, expected, actual, []string{"created_at", "state_changed_at", "updated_at", "id", "region"})
 						}
 					})
@@ -4303,7 +4306,7 @@ func TestPool(ctx context.Context, p persistence.Persister, m *identity.Manager,
 						err := p.UpdateCredentialsConfig(ctx, id.ID, identity.CredentialsTypePasskey,
 							appendKey(fmt.Sprintf("first-key-%d", i)),
 							identity.WithCreateIfMissing(1),
-							identity.WithMergedDerivedIdentifiers(deriveKeys))
+							identity.WithDerivedIdentifiers(deriveKeys))
 						assert.NoError(t, err)
 					})
 				}
@@ -4313,7 +4316,7 @@ func TestPool(ctx context.Context, p persistence.Persister, m *identity.Manager,
 				require.True(t, ok, "the credential row must have been created")
 				assert.Equal(t, 1, c.Version, "the created row carries the requested config-schema version")
 				assert.Len(t, gjsonStrings(c.Config, "keys"), n, "no concurrent first enrollment may be lost")
-				assert.Len(t, c.Identifiers, n, "every enrollment's identifier must survive the merge")
+				assert.Len(t, c.Identifiers, n, "identifiers must be exactly the set derived from the stored config")
 			})
 
 			t.Run("concurrent enrollment of the same key fails once", func(t *testing.T) {
@@ -4329,7 +4332,7 @@ func TestPool(ctx context.Context, p persistence.Persister, m *identity.Manager,
 						errs[i] = p.UpdateCredentialsConfig(ctx, id.ID, identity.CredentialsTypePasskey,
 							appendKey("same-key"),
 							identity.WithCreateIfMissing(1),
-							identity.WithMergedDerivedIdentifiers(deriveKeys))
+							identity.WithDerivedIdentifiers(deriveKeys))
 					})
 				}
 				wg.Wait()
@@ -4416,7 +4419,7 @@ func TestPool(ctx context.Context, p persistence.Persister, m *identity.Manager,
 				require.NoError(t, p.UpdateCredentialsConfig(ctx, id.ID, identity.CredentialsTypePasskey,
 					appendKey("delete-me"),
 					identity.WithCreateIfMissing(1),
-					identity.WithMergedDerivedIdentifiers(deriveKeys)))
+					identity.WithDerivedIdentifiers(deriveKeys)))
 				_, ok := passkeyCreds(t, p, id.ID)
 				require.True(t, ok)
 
@@ -4431,13 +4434,13 @@ func TestPool(ctx context.Context, p persistence.Persister, m *identity.Manager,
 				require.NoError(t, p.UpdateCredentialsConfig(ctx, id.ID, identity.CredentialsTypePasskey,
 					appendKey("delete-me"),
 					identity.WithCreateIfMissing(1),
-					identity.WithMergedDerivedIdentifiers(deriveKeys)))
+					identity.WithDerivedIdentifiers(deriveKeys)))
 				c, ok := passkeyCreds(t, p, id.ID)
 				require.True(t, ok)
 				assert.Equal(t, []string{"delete-me"}, c.Identifiers)
 			})
 
-			t.Run("merged identifiers keep stored rows the derived set omits", func(t *testing.T) {
+			t.Run("derived identifiers replace stored rows the derived set omits", func(t *testing.T) {
 				t.Parallel()
 
 				_, p := testhelpers.NewNetwork(t, ctx, p)
@@ -4447,17 +4450,31 @@ func TestPool(ctx context.Context, p persistence.Persister, m *identity.Manager,
 					require.NoError(t, p.UpdateCredentialsConfig(ctx, id.ID, identity.CredentialsTypePasskey,
 						appendKey(key),
 						identity.WithCreateIfMissing(1),
-						// Derive only the newest key, like the passkey
-						// settings flow deriving the latest user handle.
-						identity.WithMergedDerivedIdentifiers(func([]byte) ([]string, error) {
-							return []string{key}, nil
-						})))
+						identity.WithDerivedIdentifiers(deriveKeys)))
 				}
-
 				c, ok := passkeyCreds(t, p, id.ID)
 				require.True(t, ok)
-				assert.ElementsMatch(t, []string{"handle-a", "handle-b"}, c.Identifiers,
-					"earlier handles must keep resolving")
+				assert.ElementsMatch(t, []string{"handle-a", "handle-b"}, c.Identifiers)
+
+				// Removing a credential from the config removes its handle
+				// from the identifier set: identifiers are exactly the set
+				// derived from the stored config, never a union with stored
+				// rows.
+				require.NoError(t, p.UpdateCredentialsConfig(ctx, id.ID, identity.CredentialsTypePasskey,
+					func(cfg []byte) ([]byte, error) {
+						keys, err := deriveKeys(cfg)
+						if err != nil {
+							return nil, err
+						}
+						return json.Marshal(map[string][]string{"keys": slices.DeleteFunc(keys, func(k string) bool { return k == "handle-a" })})
+					},
+					identity.WithCreateIfMissing(1),
+					identity.WithDerivedIdentifiers(deriveKeys)))
+
+				c, ok = passkeyCreds(t, p, id.ID)
+				require.True(t, ok)
+				assert.Equal(t, []string{"handle-b"}, c.Identifiers,
+					"a removed credential's handle must stop resolving")
 			})
 		})
 

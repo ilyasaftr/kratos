@@ -21,7 +21,6 @@ func configWith(t *testing.T, creds ...identity.CredentialWebAuthn) []byte {
 	t.Helper()
 	encoded, err := json.Marshal(identity.CredentialsWebAuthnConfig{
 		Credentials: creds,
-		UserHandle:  []byte("handle"),
 	})
 	require.NoError(t, err)
 	return encoded
@@ -37,43 +36,70 @@ func decode(t *testing.T, encoded []byte) identity.CredentialsWebAuthnConfig {
 func TestAddCredentialMutation(t *testing.T) {
 	t.Parallel()
 
-	credA := identity.CredentialWebAuthn{ID: []byte("cred-a"), IsPasswordless: true}
-	credB := identity.CredentialWebAuthn{ID: []byte("cred-b"), IsPasswordless: true}
+	credA := identity.CredentialWebAuthn{ID: []byte("cred-a"), UserHandle: []byte("handle-a"), IsPasswordless: true}
+	credB := identity.CredentialWebAuthn{ID: []byte("cred-b"), UserHandle: []byte("handle-b"), IsPasswordless: true}
 
 	t.Run("case=adds to an empty config on first enrollment", func(t *testing.T) {
 		t.Parallel()
-		out, err := webauthnx.AddCredentialMutation(credA, []byte("handle-a"), "#/register")([]byte("{}"))
+		out, err := webauthnx.AddCredentialMutation(credA, "#/register")([]byte("{}"))
 		require.NoError(t, err)
 		cc := decode(t, out)
 		require.Len(t, cc.Credentials, 1)
 		assert.Equal(t, credA.ID, cc.Credentials[0].ID)
-		assert.Equal(t, []byte("handle-a"), cc.UserHandle)
+		assert.Equal(t, []byte("handle-a"), cc.Credentials[0].UserHandle)
+		var raw map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(out, &raw))
+		assert.NotContains(t, raw, "user_handle", "the handle must not be stored at config level")
 	})
 
 	t.Run("case=appends without losing existing credentials", func(t *testing.T) {
 		t.Parallel()
-		out, err := webauthnx.AddCredentialMutation(credB, []byte("handle-b"), "#/register")(configWith(t, credA))
+		out, err := webauthnx.AddCredentialMutation(credB, "#/register")(configWith(t, credA))
 		require.NoError(t, err)
 		cc := decode(t, out)
 		require.Len(t, cc.Credentials, 2)
 		assert.Equal(t, credA.ID, cc.Credentials[0].ID)
 		assert.Equal(t, credB.ID, cc.Credentials[1].ID)
+		// Adding a second credential must preserve the first credential's
+		// handle byte-for-byte and bind the new credential to its own handle.
+		assert.Equal(t, []byte("handle-a"), cc.Credentials[0].UserHandle)
+		assert.Equal(t, []byte("handle-b"), cc.Credentials[1].UserHandle)
 	})
 
 	t.Run("case=rejects a credential that is already registered", func(t *testing.T) {
 		t.Parallel()
-		_, err := webauthnx.AddCredentialMutation(credA, []byte("handle-a"), "#/register")(configWith(t, credA, credB))
+		_, err := webauthnx.AddCredentialMutation(credA, "#/register")(configWith(t, credA, credB))
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "already registered")
 	})
+
+	for _, tc := range []struct {
+		name   string
+		handle []byte
+	}{
+		{name: "missing user handle", handle: nil},
+		{name: "empty user handle", handle: []byte{}},
+		{name: "oversized user handle", handle: make([]byte, 65)},
+	} {
+		t.Run("case=rejects a credential with "+tc.name, func(t *testing.T) {
+			t.Parallel()
+			invalid := identity.CredentialWebAuthn{ID: []byte("cred-invalid"), UserHandle: tc.handle, IsPasswordless: true}
+			out, err := webauthnx.AddCredentialMutation(invalid, "#/register")(configWith(t, credA))
+			require.Error(t, err)
+			assert.Nil(t, out, "a credential without a valid handle must never be persisted")
+			var herr *herodot.DefaultError
+			require.True(t, errors.As(err, &herr), "expected a *herodot.DefaultError, got %T: %v", err, err)
+			assert.Contains(t, herr.Reason(), "user handle")
+		})
+	}
 }
 
 func TestRemoveCredentialMutation(t *testing.T) {
 	t.Parallel()
 
-	passkeyA := identity.CredentialWebAuthn{ID: []byte("cred-a"), IsPasswordless: true}
-	passkeyB := identity.CredentialWebAuthn{ID: []byte("cred-b"), IsPasswordless: true}
-	mfaKey := identity.CredentialWebAuthn{ID: []byte("cred-mfa"), IsPasswordless: false}
+	passkeyA := identity.CredentialWebAuthn{ID: []byte("cred-a"), UserHandle: []byte("handle-a"), IsPasswordless: true}
+	passkeyB := identity.CredentialWebAuthn{ID: []byte("cred-b"), UserHandle: []byte("handle-b"), IsPasswordless: true}
+	mfaKey := identity.CredentialWebAuthn{ID: []byte("cred-mfa"), UserHandle: []byte("handle-mfa"), IsPasswordless: false}
 	remove := func(id []byte, other int, passwordlessOnly bool) func([]byte) ([]byte, error) {
 		return webauthnx.RemoveCredentialMutation(fmt.Sprintf("%x", id), other, passwordlessOnly, "not set up", "does not exist")
 	}
@@ -85,6 +111,8 @@ func TestRemoveCredentialMutation(t *testing.T) {
 		cc := decode(t, out)
 		require.Len(t, cc.Credentials, 1)
 		assert.Equal(t, passkeyB.ID, cc.Credentials[0].ID)
+		// Removing one credential leaves the other's handle untouched.
+		assert.Equal(t, []byte("handle-b"), cc.Credentials[0].UserHandle)
 	})
 
 	t.Run("case=removing the last passkey deletes the config when another factor remains", func(t *testing.T) {

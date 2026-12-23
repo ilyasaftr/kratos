@@ -388,7 +388,7 @@ type IdentityAPI interface {
 		`oidc`, `saml`: The existing OIDC and SAML credentials will be kept and the new credentials will be added to the list.
 		`totp`: The existing TOTP credentials will be replaced with the new configuration.
 		`lookup_secret`: The existing Lookup Secret codes will be kept and the new codes will be added to the list.
-		`webauthn`, `passkey`: The existing credentials are preserved, new credentials are added, and credentials with matching IDs are updated with new values. If a new `user_handle` is provided, it's added to the identity's identifiers list while preserving previous user handles.
+		`webauthn`, `passkey`: The existing credentials are preserved, new credentials are added, and credentials with matching IDs are updated with new values. Each imported credential must carry its own `user_handle`; for `passkey`, the identity's identifiers are derived from the stored credentials' user handles.
 		`code`: To import code credentials, configure your identity schema to use one of the identity traits as an identifier source (`{"ory.sh/kratos":{"code":{"identifier":true", "via":"email"}}}`).
 
 			@param ctx context.Context - for authentication, logging, cancellation, deadlines, tracing, etc. Passed from http.Request or context.Background().
@@ -3658,7 +3658,7 @@ credentials and locking out users. A complete view of all credential types is he
 `oidc`, `saml`: The existing OIDC and SAML credentials will be kept and the new credentials will be added to the list.
 `totp`: The existing TOTP credentials will be replaced with the new configuration.
 `lookup_secret`: The existing Lookup Secret codes will be kept and the new codes will be added to the list.
-`webauthn`, `passkey`: The existing credentials are preserved, new credentials are added, and credentials with matching IDs are updated with new values. If a new `user_handle` is provided, it's added to the identity's identifiers list while preserving previous user handles.
+`webauthn`, `passkey`: The existing credentials are preserved, new credentials are added, and credentials with matching IDs are updated with new values. Each imported credential must carry its own `user_handle`; for `passkey`, the identity's identifiers are derived from the stored credentials' user handles.
 `code`: To import code credentials, configure your identity schema to use one of the identity traits as an identifier source (`{"ory.sh/kratos":{"code":{"identifier":true", "via":"email"}}}`).
 
 	@param ctx context.Context - for authentication, logging, cancellation, deadlines, tracing, etc. Passed from http.Request or context.Background().

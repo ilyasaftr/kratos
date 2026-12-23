@@ -237,6 +237,10 @@ func (s *Strategy) continueSettingsFlowAdd(ctx context.Context, ctxUpdate *setti
 		return errors.WithStack(herodot.ErrInternalServerError().WithReasonf("Expected WebAuthN in internal context to be an object but got: %s", err))
 	}
 
+	if err := identity.ValidateWebAuthnUserHandle(webAuthnSess.UserID); err != nil {
+		return errors.WithStack(herodot.ErrInternalServerError().WithReasonf("Expected WebAuthN session data to contain a valid user handle.").WithDebug(err.Error()))
+	}
+
 	webAuthnResponse, err := protocol.ParseCredentialCreationResponseBody(strings.NewReader(p.Register))
 	if err != nil {
 		return errors.WithStack(herodot.ErrBadRequest().WithReasonf("Unable to parse WebAuthn response: %s", err))
@@ -254,7 +258,7 @@ func (s *Strategy) continueSettingsFlowAdd(ctx context.Context, ctxUpdate *setti
 		webAuthnSess.CredParams = s.d.Config().WebAuthnCredentialParameters(ctx)
 	}
 
-	credential, err := web.CreateCredential(webauthnx.NewUser(ctxUpdate.Session.IdentityID[:], nil, web.Config), webAuthnSess, webAuthnResponse)
+	credential, err := web.CreateCredential(webauthnx.NewUser(webAuthnSess.UserID, nil, web.Config), webAuthnSess, webAuthnResponse)
 	if err != nil {
 		return errors.WithStack(webauthnx.ErrCreateCredential(err))
 	}
@@ -271,7 +275,7 @@ func (s *Strategy) continueSettingsFlowAdd(ctx context.Context, ctxUpdate *setti
 		return errors.WithStack(herodot.ErrInternalServerError().WithReasonf("Unable to decode identity credentials.").WithDebug(err.Error()))
 	}
 
-	wc := identity.CredentialFromWebAuthn(credential, s.d.Config().WebAuthnForPasswordless(ctx))
+	wc := identity.CredentialFromWebAuthn(credential, s.d.Config().WebAuthnForPasswordless(ctx), webAuthnSess.UserID)
 	wc.AddedAt = time.Now().UTC().Round(time.Second)
 	wc.DisplayName = p.RegisterDisplayName
 	wc.IsPasswordless = s.d.Config().WebAuthnForPasswordless(ctx)
@@ -280,7 +284,6 @@ func (s *Strategy) continueSettingsFlowAdd(ctx context.Context, ctxUpdate *setti
 	// validation derives the webauthn identifiers from the identity traits.
 	// The authoritative duplicate check runs inside the locked mutation
 	// below, against the latest committed config.
-	cc.UserHandle = ctxUpdate.Session.IdentityID[:]
 	cc.Credentials = append(cc.Credentials, *wc)
 	co, err := json.Marshal(cc)
 	if err != nil {
@@ -300,7 +303,7 @@ func (s *Strategy) continueSettingsFlowAdd(ctx context.Context, ctxUpdate *setti
 	// other through the whole-identity persist, and the trait-derived
 	// identifier rows are synced inside the same transaction.
 	if err := s.d.PrivilegedIdentityPool().UpdateCredentialsConfig(ctx, i.ID, s.ID(),
-		webauthnx.AddCredentialMutation(*wc, ctxUpdate.Session.IdentityID[:], "#/"+node.WebAuthnRegister),
+		webauthnx.AddCredentialMutation(*wc, "#/"+node.WebAuthnRegister),
 		identity.WithCreateIfMissing(1),
 		identity.WithDerivedIdentifiers(func([]byte) ([]string, error) {
 			return identifiers, nil
@@ -392,7 +395,7 @@ func (s *Strategy) PopulateSettingsMethod(ctx context.Context, r *http.Request, 
 		return errors.WithStack(err)
 	}
 
-	option, sessionData, err := web.BeginRegistration(webauthnx.NewUser(id.ID.Bytes(), nil, web.Config), append([]webauthn.RegistrationOption{webauthn.WithCredentialParameters(s.d.Config().WebAuthnCredentialParameters(ctx))}, registrationOptions...)...)
+	option, sessionData, err := web.BeginRegistration(webauthnx.NewUser(identity.NewWebAuthnUserHandle(), nil, web.Config), append([]webauthn.RegistrationOption{webauthn.WithCredentialParameters(s.d.Config().WebAuthnCredentialParameters(ctx))}, registrationOptions...)...)
 	if err != nil {
 		return errors.WithStack(err)
 	}

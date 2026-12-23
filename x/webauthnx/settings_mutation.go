@@ -60,10 +60,15 @@ func encodeWebAuthnConfig(cc *identity.CredentialsWebAuthnConfig) ([]byte, error
 // enrollments of different credentials both survive and a concurrent
 // enrollment of the same credential fails with
 // ErrCredentialAlreadyRegistered instead of silently overwriting the other
-// writer. userHandle becomes the config's user handle, as the settings
-// flows have always stored the most recent enrollment's handle.
-func AddCredentialMutation(credential identity.CredentialWebAuthn, userHandle []byte, duplicateInstancePtr string) func(config []byte) ([]byte, error) {
+// writer. The credential must carry the user handle its ceremony ran
+// under; the whole resulting config is validated inside the lock, before
+// the append is encoded, so a handle-less credential can never be
+// persisted or ride along from a previous config.
+func AddCredentialMutation(credential identity.CredentialWebAuthn, duplicateInstancePtr string) func(config []byte) ([]byte, error) {
 	return func(config []byte) ([]byte, error) {
+		if err := credential.ValidateUserHandle(); err != nil {
+			return nil, errors.WithStack(herodot.ErrInternalServerError().WithReasonf("Expected the credential to contain a valid user handle.").WithDebug(err.Error()))
+		}
 		cc, err := decodeWebAuthnConfig(config)
 		if err != nil {
 			return nil, err
@@ -73,8 +78,10 @@ func AddCredentialMutation(credential identity.CredentialWebAuthn, userHandle []
 				return nil, errors.WithStack(ErrCredentialAlreadyRegistered(duplicateInstancePtr))
 			}
 		}
-		cc.UserHandle = userHandle
 		cc.Credentials = append(cc.Credentials, credential)
+		if err := cc.ValidateUserHandles(); err != nil {
+			return nil, errors.WithStack(herodot.ErrInternalServerError().WithReasonf("Expected every stored credential to contain a valid user handle.").WithDebug(err.Error()))
+		}
 		return encodeWebAuthnConfig(cc)
 	}
 }
@@ -128,6 +135,9 @@ func RemoveCredentialMutation(removeID string, otherFirstFactor int, passwordles
 			return nil, nil
 		}
 		cc.Credentials = updated
+		if err := cc.ValidateUserHandles(); err != nil {
+			return nil, errors.WithStack(herodot.ErrInternalServerError().WithReasonf("Expected every remaining credential to contain a valid user handle.").WithDebug(err.Error()))
+		}
 		return encodeWebAuthnConfig(cc)
 	}
 }

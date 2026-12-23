@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"slices"
 
 	"github.com/pkg/errors"
 
@@ -46,13 +45,13 @@ func (h *Handler) importCredentials(ctx context.Context, i *Identity, creds *Ide
 	}
 
 	if creds.WebAuthn != nil {
-		if err := h.importWebAuthnCredentials(ctx, i, creds.WebAuthn.Config.Credentials, creds.WebAuthn.Config.UserHandle); err != nil {
+		if err := h.importWebAuthnCredentials(ctx, i, creds.WebAuthn.Config.Credentials); err != nil {
 			return err
 		}
 	}
 
 	if creds.Passkey != nil {
-		if err := h.importPasskeyCredentials(ctx, i, creds.Passkey.Config.Credentials, creds.Passkey.Config.UserHandle); err != nil {
+		if err := h.importPasskeyCredentials(ctx, i, creds.Passkey.Config.Credentials); err != nil {
 			return err
 		}
 	}
@@ -72,14 +71,36 @@ func (h *Handler) importCredentials(ctx context.Context, i *Identity, creds *Ide
 	return nil
 }
 
-func (h *Handler) importWebAuthnCredentials(_ context.Context, i *Identity, newCredentials CredentialsWebAuthn, userHandle []byte) error {
-	resultCredentials, previousUserHandle, previousIdentifiers, err := mergeWebAuthnCredentials(i, CredentialsTypeWebAuthn, newCredentials)
-	if err != nil {
+// validateImportedWebAuthnCredentials requires every credential to carry its
+// own valid user_handle. The handle is generated at registration time and
+// bound to the physical authenticator, so the server cannot reconstruct,
+// default, or inherit it from another credential or a previous config: an
+// import has to supply it per credential, or the stored credential could
+// never authenticate. Reject the import early instead of silently storing a
+// broken credential.
+func validateImportedWebAuthnCredentials(credentials CredentialsWebAuthn) error {
+	config := &CredentialsWebAuthnConfig{Credentials: credentials}
+	if err := config.ValidateUserHandles(); err != nil {
+		return errors.WithStack(herodot.ErrBadRequest().WithWrap(err).WithReasonf(
+			"Each imported credential requires a valid user_handle (1-64 bytes) "+
+				"matching the WebAuthn user handle stored on the authenticator: %s", err))
+	}
+	return nil
+}
+
+func (h *Handler) importWebAuthnCredentials(_ context.Context, i *Identity, newCredentials CredentialsWebAuthn) error {
+	if err := validateImportedWebAuthnCredentials(newCredentials); err != nil {
 		return err
 	}
 
-	if len(userHandle) == 0 {
-		userHandle = previousUserHandle
+	resultCredentials, previousIdentifiers, err := mergeWebAuthnCredentials(i, CredentialsTypeWebAuthn, newCredentials)
+	if err != nil {
+		return err
+	}
+	// The merged result must be valid as a whole: a previously stored
+	// credential without a handle is not repaired by this import.
+	if err := validateImportedWebAuthnCredentials(resultCredentials); err != nil {
+		return err
 	}
 
 	return i.SetCredentialsWithConfig(
@@ -89,20 +110,18 @@ func (h *Handler) importWebAuthnCredentials(_ context.Context, i *Identity, newC
 		},
 		CredentialsWebAuthnConfig{
 			Credentials: resultCredentials,
-			UserHandle:  userHandle,
 		},
 	)
 }
 
 // mergeWebAuthnCredentials merges existing WebAuthn credentials with new ones.
 // It updates credentials with the same ID and appends new ones.
-// Returns the merged credentials, previous user handle, previous identifiers, and any error.
+// Returns the merged credentials, previous identifiers, and any error.
 func mergeWebAuthnCredentials(
 	i *Identity,
 	credentialType CredentialsType,
 	newCredentials CredentialsWebAuthn,
-) (CredentialsWebAuthn, []byte, []string, error) {
-	var previousUserHandle []byte
+) (CredentialsWebAuthn, []string, error) {
 	var previousIdentifiers []string
 
 	resultCredentials := newCredentials
@@ -110,7 +129,7 @@ func mergeWebAuthnCredentials(
 	if c, ok := i.GetCredentials(credentialType); ok {
 		var original CredentialsWebAuthnConfig
 		if err := json.Unmarshal(c.Config, &original); err != nil {
-			return nil, nil, nil, errors.WithStack(herodot.ErrBadRequest().WithWrap(err).WithReason(err.Error()))
+			return nil, nil, errors.WithStack(herodot.ErrBadRequest().WithWrap(err).WithReason(err.Error()))
 		}
 
 		resultCredentials = make(CredentialsWebAuthn, len(original.Credentials))
@@ -130,46 +149,40 @@ func mergeWebAuthnCredentials(
 			}
 		}
 
-		previousUserHandle = original.UserHandle
 		previousIdentifiers = c.Identifiers
 	}
 
-	return resultCredentials, previousUserHandle, previousIdentifiers, nil
+	return resultCredentials, previousIdentifiers, nil
 }
 
-func (h *Handler) importPasskeyCredentials(_ context.Context, i *Identity, newCredentials CredentialsWebAuthn, userHandle []byte) error {
-	resultCredentials, previousUserHandle, previousIdentifiers, err := mergeWebAuthnCredentials(i, CredentialsTypePasskey, newCredentials)
-	if err != nil {
+func (h *Handler) importPasskeyCredentials(_ context.Context, i *Identity, newCredentials CredentialsWebAuthn) error {
+	if err := validateImportedWebAuthnCredentials(newCredentials); err != nil {
 		return err
 	}
 
-	identifiers := previousIdentifiers
-	if len(userHandle) == 0 {
-		userHandle = previousUserHandle
-	} else if !slices.Contains(identifiers, string(userHandle)) {
-		identifiers = append(identifiers, string(userHandle))
+	resultCredentials, _, err := mergeWebAuthnCredentials(i, CredentialsTypePasskey, newCredentials)
+	if err != nil {
+		return err
 	}
-
-	// The passkey login flow looks the credential up by joining
-	// identity_credential_identifiers on the userHandle returned by the
-	// authenticator during the WebAuthn assertion (see
-	// selfservice/strategy/passkey/passkey_login.go). The userHandle is
-	// generated at registration time and bound to the physical authenticator,
-	// so the server cannot reconstruct or default it: an import has to
-	// supply it, or inherit it from a previously persisted passkey
-	// credential. Without a userHandle the credential row would be
-	// non-functional — no assertion can ever resolve to it. Reject the
-	// import early instead of silently storing a broken credential. See
-	// https://github.com/ory/kratos/issues/4561.
-	if len(userHandle) == 0 {
-		return errors.WithStack(herodot.ErrBadRequest().WithReasonf(
-			"Passkey credential import requires a non-empty user_handle. " +
-				"It must match the WebAuthn user handle stored on the authenticator."))
-	}
-
 	if len(resultCredentials) == 0 {
 		return errors.WithStack(herodot.ErrBadRequest().WithReasonf(
 			"Passkey credential import requires at least one entry in credentials.passkey.config.credentials."))
+	}
+	// The merged result must be valid as a whole: a previously stored
+	// credential without a handle is not repaired by this import.
+	if err := validateImportedWebAuthnCredentials(resultCredentials); err != nil {
+		return err
+	}
+
+	// The passkey login flow looks the identity up by joining
+	// identity_credential_identifiers on the user handle returned by the
+	// authenticator during the WebAuthn assertion (see
+	// selfservice/strategy/passkey/passkey_login.go), so the identifiers are
+	// exactly the deduplicated user handles of the stored credentials.
+	config := &CredentialsWebAuthnConfig{Credentials: resultCredentials}
+	identifiers, err := config.UserHandleIdentifiers()
+	if err != nil {
+		return errors.WithStack(herodot.ErrBadRequest().WithWrap(err).WithReason(err.Error()))
 	}
 
 	return i.SetCredentialsWithConfig(
@@ -179,7 +192,6 @@ func (h *Handler) importPasskeyCredentials(_ context.Context, i *Identity, newCr
 		},
 		CredentialsWebAuthnConfig{
 			Credentials: resultCredentials,
-			UserHandle:  userHandle,
 		},
 	)
 }

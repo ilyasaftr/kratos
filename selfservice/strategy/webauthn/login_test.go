@@ -14,7 +14,6 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/gofrs/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -355,7 +354,7 @@ func TestCompleteLogin(t *testing.T) {
 		})
 
 		t.Run("case=webauthn MFA credentials can not be used for passwordless login", func(t *testing.T) {
-			_, subject := createIdentityAndReturnIdentifier(t.Context(), t, reg, []byte(`{"credentials":[{"id":"Zm9vZm9v","is_passwordless":false}]}`))
+			_, subject := createIdentityAndReturnIdentifier(t.Context(), t, reg, []byte(`{"credentials":[{"id":"Zm9vZm9v","is_passwordless":false,"user_handle":"Zm9vLWhhbmRsZQ=="}]}`))
 
 			payload := func(v url.Values) {
 				v.Set("method", identity.CredentialsTypeWebAuthn.String())
@@ -380,7 +379,7 @@ func TestCompleteLogin(t *testing.T) {
 		})
 
 		t.Run("case=should fail if webauthn login is invalid", func(t *testing.T) {
-			_, subject := createIdentityAndReturnIdentifier(t.Context(), t, reg, []byte(`{"credentials":[{"id":"Zm9vZm9v","display_name":"foo","is_passwordless":true}]}`))
+			_, subject := createIdentityAndReturnIdentifier(t.Context(), t, reg, []byte(`{"credentials":[{"id":"Zm9vZm9v","display_name":"foo","is_passwordless":true,"user_handle":"Zm9vLWhhbmRsZQ=="}]}`))
 
 			doBrowserFlow := func(t *testing.T, spa bool, browserClient *http.Client, opts ...testhelpers.InitFlowWithOption) {
 				f := testhelpers.InitializeLoginFlowViaBrowser(t, browserClient, publicTS, false, spa, false, false, opts...)
@@ -572,14 +571,6 @@ func TestCompleteLogin(t *testing.T) {
 		})
 
 		t.Run("case=login with a security key using", func(t *testing.T) {
-			idd := uuid.FromStringOrNil("44fc22c9-abae-4c3e-a56b-37c7b38d973e")
-			out, err := json.Marshal(identity.CredentialsWebAuthnConfig{UserHandle: idd[:]})
-			require.NoError(t, err)
-			t.Logf("json: %s", out)
-			out, err = json.Marshal(protocol.AuthenticatorAssertionResponse{UserHandle: idd[:]})
-			require.NoError(t, err)
-			t.Logf("wa: %s", out)
-
 			for _, tc := range []struct {
 				d  string
 				v  int
@@ -587,9 +578,9 @@ func TestCompleteLogin(t *testing.T) {
 				sf []byte
 				ix []byte
 			}{
-				{d: "v0 without userhandle", v: 0, cf: loginFixtureSuccessV0Credentials, sf: loginFixtureSuccessV0Response, ix: loginFixtureSuccessV0Context},
-				{d: "v1 without userhandle", v: 1, cf: loginFixtureSuccessV1Credentials, sf: loginFixtureSuccessV1Response, ix: loginFixtureSuccessV1Context},
-				{d: "v1 with differing userhandle", v: 1, cf: loginFixtureSuccessV1WithHandleCredentials, sf: loginFixtureSuccessV1WithHandleResponse, ix: loginFixtureSuccessV1WithHandleContext},
+				{d: "v0 with per-credential user handle", v: 0, cf: loginFixtureSuccessV0Credentials, sf: loginFixtureSuccessV0Response, ix: loginFixtureSuccessV0Context},
+				{d: "v1 assertion without user handle", v: 1, cf: loginFixtureSuccessV1Credentials, sf: loginFixtureSuccessV1Response, ix: loginFixtureSuccessV1Context},
+				{d: "v1 assertion echoes the per-credential user handle", v: 1, cf: loginFixtureSuccessV1WithHandleCredentials, sf: loginFixtureSuccessV1WithHandleResponse, ix: loginFixtureSuccessV1WithHandleContext},
 			} {
 				t.Run(tc.d, func(t *testing.T) {
 					run := func(t *testing.T, spa bool) {
@@ -821,7 +812,7 @@ func TestFormHydration(t *testing.T) {
 		})
 
 		t.Run("case=passwordless enabled and user has passwordless credentials", func(t *testing.T) {
-			id, _ := createIdentityAndReturnIdentifier(ctx, t, reg, []byte(`{"credentials":[{"id":"Zm9vZm9v","display_name":"foo","is_passwordless":true}]}`))
+			id, _ := createIdentityAndReturnIdentifier(ctx, t, reg, []byte(`{"credentials":[{"id":"Zm9vZm9v","display_name":"foo","is_passwordless":true,"user_handle":"Zm9vLWhhbmRsZQ=="}]}`))
 			r, f := newFlow(passwordlessEnabled, t)
 			r.Header = testhelpers.NewHTTPClientWithIdentitySessionToken(ctx, t, reg, id).Transport.(*testhelpers.TransportWithHeader).GetHeader()
 			f.Refresh = true
@@ -840,7 +831,7 @@ func TestFormHydration(t *testing.T) {
 		})
 
 		t.Run("case=mfa enabled but user has passwordless credentials", func(t *testing.T) {
-			id, _ := createIdentityAndReturnIdentifier(ctx, t, reg, []byte(`{"credentials":[{"id":"Zm9vZm9v","display_name":"foo","is_passwordless":true}]}`))
+			id, _ := createIdentityAndReturnIdentifier(ctx, t, reg, []byte(`{"credentials":[{"id":"Zm9vZm9v","display_name":"foo","is_passwordless":true,"user_handle":"Zm9vLWhhbmRsZQ=="}]}`))
 			r, f := newFlow(mfaEnabled, t)
 			r.Header = testhelpers.NewHTTPClientWithIdentitySessionToken(ctx, t, reg, id).Transport.(*testhelpers.TransportWithHeader).GetHeader()
 			f.Refresh = true
@@ -958,7 +949,7 @@ func TestFormHydration(t *testing.T) {
 				mfaEnabled := contextx.WithConfigValue(mfaEnabled, config.ViperKeySecurityAccountEnumerationMitigate, false)
 				passwordlessEnabled := contextx.WithConfigValue(passwordlessEnabled, config.ViperKeySecurityAccountEnumerationMitigate, false)
 
-				id, _ := createIdentityAndReturnIdentifier(ctx, t, reg, []byte(`{"credentials":[{"id":"Zm9vZm9v","display_name":"foo","is_passwordless":true}]}`))
+				id, _ := createIdentityAndReturnIdentifier(ctx, t, reg, []byte(`{"credentials":[{"id":"Zm9vZm9v","display_name":"foo","is_passwordless":true,"user_handle":"Zm9vLWhhbmRsZQ=="}]}`))
 
 				t.Run("case=identity has webauthn", func(t *testing.T) {
 					t.Run("case=passwordless enabled", func(t *testing.T) {

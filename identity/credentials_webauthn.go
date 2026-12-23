@@ -5,10 +5,15 @@ package identity
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/base64"
+	"slices"
+	"sort"
 	"time"
 
 	"github.com/fxamacker/cbor/v2"
 	"github.com/go-webauthn/webauthn/protocol"
+	"github.com/pkg/errors"
 
 	"github.com/go-webauthn/webauthn/webauthn"
 
@@ -16,19 +21,113 @@ import (
 )
 
 // CredentialsWebAuthnConfig is the struct that is being used as part of the identity credentials.
+//
+// The user handle is stored per credential (see
+// CredentialWebAuthn.UserHandle), never on the config: each credential is
+// bound to the handle its registration ceremony used, and that binding is
+// the single source of truth.
 type CredentialsWebAuthnConfig struct {
 	// List of webauthn credentials.
 	Credentials CredentialsWebAuthn `json:"credentials"`
-	UserHandle  []byte              `json:"user_handle"`
+}
+
+// webAuthnUserHandleEntropyBytes is the amount of randomness in a generated
+// user handle before encoding.
+const webAuthnUserHandleEntropyBytes = 32
+
+// NewWebAuthnUserHandle generates a fresh WebAuthn user handle for a
+// registration ceremony: 32 bytes of crypto/rand, base64url-encoded without
+// padding (43 ASCII bytes). The handle is opaque and carries no PII, and
+// the encoding keeps it safe to store verbatim as a credential identifier.
+// Every registration surface (passkey and webauthn, registration and
+// settings) must generate handles through here so handles have one shape.
+//
+// It panics only if crypto/rand fails, which ceremony callers cannot
+// meaningfully handle.
+func NewWebAuthnUserHandle() []byte {
+	raw := make([]byte, webAuthnUserHandleEntropyBytes)
+	if _, err := rand.Read(raw); err != nil {
+		panic(errors.Wrap(err, "unable to generate webauthn user handle"))
+	}
+	encoded := make([]byte, base64.RawURLEncoding.EncodedLen(len(raw)))
+	base64.RawURLEncoding.Encode(encoded, raw)
+	return encoded
+}
+
+// ValidateWebAuthnUserHandle reports whether userHandle is a usable WebAuthn
+// user handle: between protocol.MinimumUserHandleLength and
+// protocol.MaximumUserHandleLength bytes. A missing or out-of-range handle
+// is always an error; handles are never synthesized from the identity ID,
+// the config, or an identifier.
+func ValidateWebAuthnUserHandle(userHandle []byte) error {
+	if len(userHandle) < protocol.MinimumUserHandleLength || len(userHandle) > protocol.MaximumUserHandleLength {
+		return errors.Errorf("webauthn user handle must be between %d and %d bytes, got %d",
+			protocol.MinimumUserHandleLength, protocol.MaximumUserHandleLength, len(userHandle))
+	}
+	return nil
+}
+
+// ValidateUserHandle reports whether the credential carries a usable user
+// handle (see ValidateWebAuthnUserHandle).
+func (c *CredentialWebAuthn) ValidateUserHandle() error {
+	if c == nil {
+		return errors.New("webauthn credential is missing its user handle")
+	}
+	return ValidateWebAuthnUserHandle(c.UserHandle)
+}
+
+// ValidateUserHandles reports whether every credential in the config carries
+// a usable user handle (see ValidateWebAuthnUserHandle).
+func (c *CredentialsWebAuthnConfig) ValidateUserHandles() error {
+	if c == nil {
+		return errors.New("webauthn credentials config is missing")
+	}
+	for k := range c.Credentials {
+		if err := c.Credentials[k].ValidateUserHandle(); err != nil {
+			return errors.Wrapf(err, "credential %d", k)
+		}
+	}
+	return nil
+}
+
+// UserHandleIdentifiers returns the exact set of user handles bound to the
+// stored credentials, as identifier strings, sorted and deduplicated. It
+// validates every handle first, so a config with a missing or invalid
+// handle yields an error instead of a partial identifier set. Deriving
+// identifier rows from this set (rather than merging) is what makes a
+// removed credential's handle stop resolving while handles of remaining
+// credentials keep resolving.
+func (c *CredentialsWebAuthnConfig) UserHandleIdentifiers() ([]string, error) {
+	if err := c.ValidateUserHandles(); err != nil {
+		return nil, err
+	}
+	seen := make(map[string]struct{}, len(c.Credentials))
+	identifiers := make([]string, 0, len(c.Credentials))
+	for k := range c.Credentials {
+		handle := string(c.Credentials[k].UserHandle)
+		if _, ok := seen[handle]; ok {
+			continue
+		}
+		seen[handle] = struct{}{}
+		identifiers = append(identifiers, handle)
+	}
+	sort.Strings(identifiers)
+	return identifiers, nil
 }
 
 // swagger:model identityCredentialsWebAuthnList
 type CredentialsWebAuthn []CredentialWebAuthn
 
-func CredentialFromWebAuthn(credential *webauthn.Credential, isPasswordless bool) *CredentialWebAuthn {
+// CredentialFromWebAuthn builds the stored credential from a verified
+// registration ceremony result. userHandle is the handle the ceremony ran
+// under (the session's user ID); it is cloned so later mutation of the
+// session data cannot rewrite the binding. Callers must validate the
+// handle with ValidateWebAuthnUserHandle before the ceremony.
+func CredentialFromWebAuthn(credential *webauthn.Credential, isPasswordless bool, userHandle []byte) *CredentialWebAuthn {
 	cred := &CredentialWebAuthn{
 		ID:              credential.ID,
 		PublicKey:       credential.PublicKey,
+		UserHandle:      slices.Clone(userHandle),
 		IsPasswordless:  isPasswordless,
 		AttestationType: credential.AttestationType,
 		Transport:       credential.Transport,
@@ -244,8 +343,14 @@ func (c *CredentialWebAuthn) ToWebAuthn() *webauthn.Credential {
 //
 // swagger:model identityCredentialsWebAuthn
 type CredentialWebAuthn struct {
-	ID              []byte                 `json:"id"`
-	PublicKey       []byte                 `json:"public_key"`
+	ID        []byte `json:"id"`
+	PublicKey []byte `json:"public_key"`
+	// UserHandle is the opaque WebAuthn user handle this credential was
+	// registered under, bound at registration and never rewritten. It is
+	// the single source of truth for the credential's handle. Admin APIs
+	// may expose it (like public_key) for import/export fidelity;
+	// self-service, settings, and whoami responses must not.
+	UserHandle      []byte                 `json:"user_handle"`
 	AttestationType string                 `json:"attestation_type"`
 	Authenticator   *AuthenticatorWebAuthn `json:"authenticator,omitempty"`
 	DisplayName     string                 `json:"display_name"`

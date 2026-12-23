@@ -7,7 +7,6 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -319,49 +318,6 @@ func (p *IdentityPersister) FindByCredentialsIdentifier(ctx context.Context, ct 
 	}
 
 	return i, creds, nil
-}
-
-func (p *IdentityPersister) FindIdentityByWebauthnUserHandle(ctx context.Context, userHandle []byte) (_ *identity.Identity, err error) {
-	ctx, span := p.r.Tracer(ctx).Tracer().Start(ctx, "persistence.sql.FindIdentityByWebauthnUserHandle")
-	defer otelx.End(span, &err)
-
-	var id identity.Identity
-
-	var jsonPath string
-	con := p.GetConnection(ctx)
-	switch con.Dialect.Name() {
-	case "sqlite", "mysql":
-		jsonPath = "$.user_handle"
-	default:
-		jsonPath = "user_handle"
-	}
-
-	columns := popx.DBColumns[identity.Identity](&popx.AliasQuoter{Alias: "identities", Quoter: con.Dialect})
-
-	credTypeID, err := FindIdentityCredentialsTypeByName(con, identity.CredentialsTypeWebAuthn)
-	if err != nil {
-		return nil, err
-	}
-
-	if err := con.RawQuery(fmt.Sprintf(`
-SELECT %s
-FROM identities
-INNER JOIN identity_credentials
-    ON  identities.id = identity_credentials.identity_id
-    AND identities.nid = identity_credentials.nid
-    AND identity_credentials.identity_credential_type_id = ?
-WHERE identity_credentials.config ->> '%s' = ? AND identity_credentials.config ->> '%s' IS NOT NULL
-  AND identities.nid = ?
-LIMIT 1`, columns,
-		jsonPath, jsonPath),
-		credTypeID,
-		base64.StdEncoding.EncodeToString(userHandle),
-		p.NetworkID(ctx),
-	).First(&id); err != nil {
-		return nil, sqlcon.HandleError(err)
-	}
-
-	return &id, nil
 }
 
 func (p *IdentityPersister) createIdentityCredentials(ctx context.Context, extraColumns []identity.ExtraColumn, identities ...*identity.Identity) (err error) {
@@ -1401,9 +1357,8 @@ const credentialsConfigLockTimeout = 5 * time.Second
 // opts may narrow the row set with ExtraColumns, applied as equality
 // predicates to both statements. WithDerivedIdentifiers additionally syncs
 // the credential's identifier rows to the set derived from the post-mutation
-// config, inside the same transaction and lock (unioned with the stored rows
-// for WithMergedDerivedIdentifiers); like mutate, derive may run more than
-// once on database retries. WithCreateIfMissing locks the identity row
+// config, inside the same transaction and lock; like mutate, derive may run
+// more than once on database retries. WithCreateIfMissing locks the identity row
 // before the credential row — the same lock order UpdateIdentity takes — so
 // concurrent first enrollments serialize on it and exactly one credential
 // row is created; mutate observes "{}" when the row does not exist yet, and
@@ -1637,7 +1592,7 @@ func (p *IdentityPersister) UpdateCredentialsConfig(ctx context.Context, identit
 				IdentityCredentialsTypeID: typeID,
 				NID:                       nid,
 			}
-			changed, err := syncDerivedIdentifiers(ctx, conn, ct, proto, derived, o.ExtraColumns, o.MergeDerivedIdentifiers)
+			changed, err := syncDerivedIdentifiers(ctx, conn, ct, proto, derived, o.ExtraColumns)
 			if err != nil {
 				return err
 			}
@@ -1670,8 +1625,7 @@ func jsonContentEqual(a, b []byte) bool {
 
 // syncDerivedIdentifiers reconciles a credential row's identifier rows with
 // the derived set, inside the caller's locked transaction, and reports
-// whether any row changed. With merge, the target is the union of the stored
-// rows and the derived set, for identifier sets that only ever grow.
+// whether any row changed.
 // proto is the template for inserted rows: the
 // credential/type/identity/network references are already set, and each
 // insert copies it and fills in ID and Identifier. Identifiers are
@@ -1681,7 +1635,7 @@ func jsonContentEqual(a, b []byte) bool {
 // on the inserts (the cloud multi-region persister pins crdb_region; the
 // explicit write spares the infer_rbr_region_col_using_constraint lookup,
 // mirroring UpdateIdentity).
-func syncDerivedIdentifiers(ctx context.Context, conn *batch.TracerConnection, ct identity.CredentialsType, proto identity.CredentialIdentifier, derived []string, extra []identity.ExtraColumn, merge bool) (changed bool, err error) {
+func syncDerivedIdentifiers(ctx context.Context, conn *batch.TracerConnection, ct identity.CredentialsType, proto identity.CredentialIdentifier, derived []string, extra []identity.ExtraColumn) (changed bool, err error) {
 	tx := conn.Connection
 
 	var extraSQLBuilder strings.Builder
@@ -1727,12 +1681,6 @@ func syncDerivedIdentifiers(ctx context.Context, conn *batch.TracerConnection, c
 		current[i] = r.Identifier
 	}
 	slices.Sort(current)
-
-	if merge {
-		target = append(target, current...)
-		slices.Sort(target)
-		target = slices.Compact(target)
-	}
 
 	if slices.Equal(current, target) {
 		return false, nil

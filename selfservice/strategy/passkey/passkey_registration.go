@@ -29,7 +29,6 @@ import (
 	"github.com/ory/kratos/ui/container"
 	"github.com/ory/kratos/ui/node"
 	"github.com/ory/kratos/x/webauthnx"
-	"github.com/ory/x/randx"
 )
 
 var _ registration.FormHydrator = new(Strategy)
@@ -140,9 +139,9 @@ func (s *Strategy) Register(w http.ResponseWriter, r *http.Request, regFlow *reg
 			herodot.ErrInternalServerError().WithReasonf("Expected WebAuthN in internal context to be an object but got: %s", err)))
 	}
 
-	if len(webAuthnSess.UserID) == 0 {
+	if err := identity.ValidateWebAuthnUserHandle(webAuthnSess.UserID); err != nil {
 		return s.handleRegistrationError(w, r, regFlow, params, errors.WithStack(
-			herodot.ErrInternalServerError().WithReasonf("Expected WebAuthN session data to contain a user ID")))
+			herodot.ErrInternalServerError().WithReasonf("Expected WebAuthN session data to contain a valid user handle.").WithDebug(err.Error())))
 	}
 
 	webAuthnResponse, err := protocol.ParseCredentialCreationResponseBody(strings.NewReader(params.Register))
@@ -176,10 +175,9 @@ func (s *Strategy) Register(w http.ResponseWriter, r *http.Request, regFlow *reg
 			webauthnx.ErrCreateCredential(err)))
 	}
 
-	credentialWebAuthn := identity.CredentialFromWebAuthn(credential, true)
+	credentialWebAuthn := identity.CredentialFromWebAuthn(credential, true, webAuthnSess.UserID)
 	credentialWebAuthnConfig, err := json.Marshal(identity.CredentialsWebAuthnConfig{
 		Credentials: identity.CredentialsWebAuthn{*credentialWebAuthn},
-		UserHandle:  webAuthnSess.UserID,
 	})
 	if err != nil {
 		return s.handleRegistrationError(w, r, regFlow, params, errors.WithStack(
@@ -348,7 +346,7 @@ func (s *Strategy) hydratePassKeyRegistrationOptions(ctx context.Context, f *reg
 
 	user := &webauthnx.User{
 		Name:   "",
-		ID:     []byte(randx.MustString(64, randx.AlphaNum)),
+		ID:     identity.NewWebAuthnUserHandle(),
 		Config: s.d.Config().PasskeyConfig(ctx),
 	}
 

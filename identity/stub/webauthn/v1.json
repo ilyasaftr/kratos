@@ -11,8 +11,8 @@
       },
       "display_name": "asdf",
       "added_at": "2022-02-28T16:40:39Z",
-      "is_passwordless": true
+      "is_passwordless": true,
+      "user_handle": "2gZaSs9fTEeGmsBlC4gfgg=="
     }
-  ],
-  "user_handle":"2gZaSs9fTEeGmsBlC4gfgg=="
+  ]
 }

@@ -55,21 +55,6 @@ func NewUpdateCredentialsConfigOptions(opts []UpdateCredentialsConfigModifier) *
 func WithDerivedIdentifiers(derive func(newConfig []byte) ([]string, error)) UpdateCredentialsConfigModifier {
 	return func(o *UpdateCredentialsConfigOptions) {
 		o.DeriveIdentifiers = derive
-		o.MergeDerivedIdentifiers = false
-	}
-}
-
-// WithMergedDerivedIdentifiers is WithDerivedIdentifiers for identifier sets
-// that only ever grow: the derived set is unioned with the identifier rows
-// already stored, inside the same locked transaction, instead of replacing
-// them. Passkey user handles need this: every settings enrollment binds a
-// fresh handle to the new authenticator while earlier handles must keep
-// resolving for the credentials enrolled under them, and the config only
-// carries the most recent handle.
-func WithMergedDerivedIdentifiers(derive func(newConfig []byte) ([]string, error)) UpdateCredentialsConfigModifier {
-	return func(o *UpdateCredentialsConfigOptions) {
-		o.DeriveIdentifiers = derive
-		o.MergeDerivedIdentifiers = true
 	}
 }
 
@@ -177,11 +162,10 @@ type (
 	CreateIdentitiesModifier func(*CreateIdentitiesOptions)
 
 	UpdateCredentialsConfigOptions struct {
-		ExtraColumns            []ExtraColumn
-		DeriveIdentifiers       func(newConfig []byte) ([]string, error)
-		MergeDerivedIdentifiers bool
-		CreateIfMissing         bool
-		CreateVersion           int
+		ExtraColumns      []ExtraColumn
+		DeriveIdentifiers func(newConfig []byte) ([]string, error)
+		CreateIfMissing   bool
+		CreateVersion     int
 	}
 
 	UpdateCredentialsConfigModifier func(*UpdateCredentialsConfigOptions)
@@ -261,8 +245,7 @@ type (
 		// opts may narrow the row set with ExtraColumns (the cloud
 		// multi-region persister pins crdb_region), sync the credential's
 		// identifier rows to the post-mutation config with
-		// WithDerivedIdentifiers (or union them with
-		// WithMergedDerivedIdentifiers), and create the row under the
+		// WithDerivedIdentifiers, and create the row under the
 		// identity-row lock when it does not exist yet with
 		// WithCreateIfMissing. Without WithCreateIfMissing, a missing row is
 		// ErrNoRows and mutate does not run.
@@ -292,9 +275,6 @@ type (
 
 		// FindIdentityByCredentialIdentifier returns an identity by matching the identifier to any of the identity's credentials.
 		FindIdentityByCredentialIdentifier(ctx context.Context, identifier string, caseSensitive bool, expandables Expandables) (*Identity, error)
-
-		// FindIdentityByWebauthnUserHandle returns an identity matching a webauthn user handle.
-		FindIdentityByWebauthnUserHandle(ctx context.Context, userHandle []byte) (*Identity, error)
 
 		// FindIdentityByCredentialsIdentifier returns an identity by its external ID.
 		FindIdentityByExternalID(ctx context.Context, externalID string, expand sqlxx.Expandables) (*Identity, error)

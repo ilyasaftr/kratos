@@ -20,9 +20,7 @@ var _ MappedNullable = &IdentityWithCredentialsPasskeyConfig{}
 
 // IdentityWithCredentialsPasskeyConfig Create Identity and Import Passkey Credentials Configuration
 type IdentityWithCredentialsPasskeyConfig struct {
-	Credentials []IdentityCredentialsWebAuthn `json:"credentials,omitempty"`
-	// UserHandle is the user handle of the webauthn credential.
-	UserHandle           []int32 `json:"user_handle,omitempty"`
+	Credentials          []IdentityCredentialsWebAuthn `json:"credentials,omitempty"`
 	AdditionalProperties map[string]interface{}
 }
 
@@ -77,38 +75,6 @@ func (o *IdentityWithCredentialsPasskeyConfig) SetCredentials(v []IdentityCreden
 	o.Credentials = v
 }
 
-// GetUserHandle returns the UserHandle field value if set, zero value otherwise.
-func (o *IdentityWithCredentialsPasskeyConfig) GetUserHandle() []int32 {
-	if o == nil || IsNil(o.UserHandle) {
-		var ret []int32
-		return ret
-	}
-	return o.UserHandle
-}
-
-// GetUserHandleOk returns a tuple with the UserHandle field value if set, nil otherwise
-// and a boolean to check if the value has been set.
-func (o *IdentityWithCredentialsPasskeyConfig) GetUserHandleOk() ([]int32, bool) {
-	if o == nil || IsNil(o.UserHandle) {
-		return nil, false
-	}
-	return o.UserHandle, true
-}
-
-// HasUserHandle returns a boolean if a field has been set.
-func (o *IdentityWithCredentialsPasskeyConfig) HasUserHandle() bool {
-	if o != nil && !IsNil(o.UserHandle) {
-		return true
-	}
-
-	return false
-}
-
-// SetUserHandle gets a reference to the given []int32 and assigns it to the UserHandle field.
-func (o *IdentityWithCredentialsPasskeyConfig) SetUserHandle(v []int32) {
-	o.UserHandle = v
-}
-
 func (o IdentityWithCredentialsPasskeyConfig) MarshalJSON() ([]byte, error) {
 	toSerialize, err := o.ToMap()
 	if err != nil {
@@ -121,9 +87,6 @@ func (o IdentityWithCredentialsPasskeyConfig) ToMap() (map[string]interface{}, e
 	toSerialize := map[string]interface{}{}
 	if !IsNil(o.Credentials) {
 		toSerialize["credentials"] = o.Credentials
-	}
-	if !IsNil(o.UserHandle) {
-		toSerialize["user_handle"] = o.UserHandle
 	}
 
 	for key, value := range o.AdditionalProperties {
@@ -148,7 +111,6 @@ func (o *IdentityWithCredentialsPasskeyConfig) UnmarshalJSON(data []byte) (err e
 
 	if err = json.Unmarshal(data, &additionalProperties); err == nil {
 		delete(additionalProperties, "credentials")
-		delete(additionalProperties, "user_handle")
 		o.AdditionalProperties = additionalProperties
 	}
 

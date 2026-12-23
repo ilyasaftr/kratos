@@ -782,7 +782,7 @@ func TestHandler(t *testing.T) {
 			credentials := map[identity.CredentialsType]identity.Credentials{
 				identity.CredentialsTypePassword: {Identifiers: []string{"zab", "bar"}, Type: identity.CredentialsTypePassword, Config: sqlxx.JSONRawMessage("{\"some\" : \"secret\"}")},
 				identity.CredentialsTypeOIDC:     {Type: identity.CredentialsTypeOIDC, Identifiers: []string{"bar", "baz"}, Config: sqlxx.JSONRawMessage("{\"some\" : \"secret\"}")},
-				identity.CredentialsTypeWebAuthn: {Type: identity.CredentialsTypeWebAuthn, Identifiers: []string{"foo", "bar"}, Config: sqlxx.JSONRawMessage("{\"some\" : \"secret\", \"user_handle\": \"rVIFaWRcTTuQLkXFmQWpgA==\"}")},
+				identity.CredentialsTypeWebAuthn: {Type: identity.CredentialsTypeWebAuthn, Identifiers: []string{"foo", "bar"}, Config: sqlxx.JSONRawMessage("{\"credentials\": [{\"id\": \"Zm9v\", \"public_key\": \"YmFy\", \"user_handle\": \"rVIFaWRcTTuQLkXFmQWpgA==\"}]}")},
 			}
 			i.Credentials = credentials
 			require.NoError(t, reg.PrivilegedIdentityPool().CreateIdentity(context.Background(), i))
@@ -1079,10 +1079,10 @@ func TestHandler(t *testing.T) {
 				Credentials: &identity.IdentityWithCredentials{
 					Passkey: &identity.AdminIdentityImportCredentialsPasskey{
 						Config: identity.AdminIdentityImportCredentialsPasskeyConfig{
-							UserHandle: []byte("user-handle-1"),
 							Credentials: []identity.CredentialWebAuthn{
 								{
 									ID:              []byte("credential-id-1"),
+									UserHandle:      []byte("user-handle-1"),
 									PublicKey:       []byte("public-key-1"),
 									AttestationType: "none",
 									Authenticator: &identity.AuthenticatorWebAuthn{
@@ -1106,9 +1106,9 @@ func TestHandler(t *testing.T) {
 			var config identity.CredentialsWebAuthnConfig
 			require.NoError(t, json.Unmarshal(actual.Credentials[identity.CredentialsTypePasskey].Config, &config))
 
-			assert.Equal(t, "user-handle-1", string(config.UserHandle))
 			require.Len(t, config.Credentials, 1)
 			assert.Equal(t, "credential-id-1", string(config.Credentials[0].ID))
+			assert.Equal(t, "user-handle-1", string(config.Credentials[0].UserHandle))
 
 			// Now update the identity with additional passkey credentials
 			send(t, adminTS, "PUT", "/identities/"+id, http.StatusOK, &identity.UpdateIdentityBody{
@@ -1116,10 +1116,10 @@ func TestHandler(t *testing.T) {
 				Credentials: &identity.IdentityWithCredentials{
 					Passkey: &identity.AdminIdentityImportCredentialsPasskey{
 						Config: identity.AdminIdentityImportCredentialsPasskeyConfig{
-							UserHandle: []byte("user-handle-1"),
 							Credentials: []identity.CredentialWebAuthn{
 								{
 									ID:              []byte("credential-id-2"),
+									UserHandle:      []byte("user-handle-2"),
 									PublicKey:       []byte("public-key-2"),
 									AttestationType: "none",
 									Authenticator: &identity.AuthenticatorWebAuthn{
@@ -1142,9 +1142,10 @@ func TestHandler(t *testing.T) {
 			require.Contains(t, actual.Credentials, identity.CredentialsTypePasskey)
 			require.NoError(t, json.Unmarshal(actual.Credentials[identity.CredentialsTypePasskey].Config, &config))
 
-			// Should have both credentials now
-			assert.Equal(t, "user-handle-1", string(config.UserHandle))
+			// Should have both credentials now, each with its own user handle
 			require.Len(t, config.Credentials, 2)
+			assert.Equal(t, "user-handle-1", string(config.Credentials[0].UserHandle))
+			assert.Equal(t, "user-handle-2", string(config.Credentials[1].UserHandle))
 
 			// Verify credentials IDs (order might vary)
 			credentialIDs := []string{
@@ -1160,7 +1161,7 @@ func TestHandler(t *testing.T) {
 			// Check full identity using snapshots
 			snapshotx.SnapshotT(t, identity.WithCredentialsAndAdminMetadataInJSON(*actual),
 				snapshotx.ExceptNestedKeys(ignoreDefault...),
-				snapshotx.ExceptPaths("credentials.passkey.config.credentials", "credentials.passkey.config.user_handle"))
+				snapshotx.ExceptPaths("credentials.passkey.config.credentials"))
 		})
 
 		t.Run("case=should update an identity with webauthn credentials", func(t *testing.T) {
@@ -1170,10 +1171,10 @@ func TestHandler(t *testing.T) {
 				Credentials: &identity.IdentityWithCredentials{
 					WebAuthn: &identity.AdminIdentityImportCredentialsWebAuthn{
 						Config: identity.AdminIdentityImportCredentialsWebAuthnConfig{
-							UserHandle: []byte("user-handle-1"),
 							Credentials: []identity.CredentialWebAuthn{
 								{
 									ID:              []byte("credential-id-1"),
+									UserHandle:      []byte("user-handle-1"),
 									PublicKey:       []byte("public-key-1"),
 									AttestationType: "none",
 									Authenticator: &identity.AuthenticatorWebAuthn{
@@ -1197,9 +1198,9 @@ func TestHandler(t *testing.T) {
 			var config identity.CredentialsWebAuthnConfig
 			require.NoError(t, json.Unmarshal(actual.Credentials[identity.CredentialsTypeWebAuthn].Config, &config))
 
-			assert.Equal(t, "user-handle-1", string(config.UserHandle))
 			require.Len(t, config.Credentials, 1)
 			assert.Equal(t, "credential-id-1", string(config.Credentials[0].ID))
+			assert.Equal(t, "user-handle-1", string(config.Credentials[0].UserHandle))
 
 			// Now update the identity with additional WebAuthn credentials
 			send(t, adminTS, "PUT", "/identities/"+id, http.StatusOK, &identity.UpdateIdentityBody{
@@ -1207,10 +1208,10 @@ func TestHandler(t *testing.T) {
 				Credentials: &identity.IdentityWithCredentials{
 					WebAuthn: &identity.AdminIdentityImportCredentialsWebAuthn{
 						Config: identity.AdminIdentityImportCredentialsWebAuthnConfig{
-							UserHandle: []byte("user-handle-1"), // Same user handle
 							Credentials: []identity.CredentialWebAuthn{
 								{
 									ID:              []byte("credential-id-2"),
+									UserHandle:      []byte("user-handle-2"),
 									PublicKey:       []byte("public-key-2"),
 									AttestationType: "none",
 									Authenticator: &identity.AuthenticatorWebAuthn{
@@ -1233,9 +1234,10 @@ func TestHandler(t *testing.T) {
 			require.Contains(t, actual.Credentials, identity.CredentialsTypeWebAuthn)
 			require.NoError(t, json.Unmarshal(actual.Credentials[identity.CredentialsTypeWebAuthn].Config, &config))
 
-			// Should have both credentials now
-			assert.Equal(t, "user-handle-1", string(config.UserHandle))
+			// Should have both credentials now, each with its own user handle
 			require.Len(t, config.Credentials, 2)
+			assert.Equal(t, "user-handle-1", string(config.Credentials[0].UserHandle))
+			assert.Equal(t, "user-handle-2", string(config.Credentials[1].UserHandle))
 
 			// Verify credentials IDs (order might vary)
 			credentialIDs := []string{
@@ -1251,7 +1253,7 @@ func TestHandler(t *testing.T) {
 			// Check full identity using snapshots
 			snapshotx.SnapshotT(t, identity.WithCredentialsAndAdminMetadataInJSON(*actual),
 				snapshotx.ExceptNestedKeys(ignoreDefault...),
-				snapshotx.ExceptPaths("credentials.webauthn.config.credentials", "credentials.webauthn.config.user_handle"))
+				snapshotx.ExceptPaths("credentials.webauthn.config.credentials"))
 		})
 
 		t.Run("case=should update an identity with oidc credentials", func(t *testing.T) {
@@ -3080,7 +3082,7 @@ func TestHandler(t *testing.T) {
 				})
 			})
 			t.Run("type=remove webauthn passwordless type/"+name, func(t *testing.T) {
-				expected := `{"credentials":[{"id":"THTndqZP5Mjvae1BFvJMaMfEMm7O7HE1ju+7PBaYA7Y=","added_at":"2022-12-16T14:11:55Z","public_key":"pQECAyYgASFYIMJLQhJxQRzhnKPTcPCUODOmxYDYo2obrm9bhp5lvSZ3IlggXjhZvJaPUqF9PXqZqTdWYPR7R+b2n/Wi+IxKKXsS4rU=","display_name":"test","authenticator":{"aaguid":"rc4AAjW8xgpkiwsl8fBVAw==","sign_count":0,"clone_warning":false},"is_passwordless":true,"attestation_type":"none"}],"user_handle":"Ef5JiMpMRwuzauWs/9J0gQ=="}`
+				expected := `{"credentials":[{"id":"THTndqZP5Mjvae1BFvJMaMfEMm7O7HE1ju+7PBaYA7Y=","added_at":"2022-12-16T14:11:55Z","public_key":"pQECAyYgASFYIMJLQhJxQRzhnKPTcPCUODOmxYDYo2obrm9bhp5lvSZ3IlggXjhZvJaPUqF9PXqZqTdWYPR7R+b2n/Wi+IxKKXsS4rU=","user_handle":"Ef5JiMpMRwuzauWs/9J0gQ==","display_name":"test","authenticator":{"aaguid":"rc4AAjW8xgpkiwsl8fBVAw==","sign_count":0,"clone_warning":false},"is_passwordless":true,"attestation_type":"none"}]}`
 				i := createIdentity(M{identity.CredentialsTypeWebAuthn: {Config: []byte(expected)}})(t)
 				remove(t, ts, "/identities/"+i.ID.String()+"/credentials/webauthn", http.StatusNoContent)
 				// Check that webauthn has not been deleted
@@ -3099,6 +3101,7 @@ func TestHandler(t *testing.T) {
 							ID:          []byte("THTndqZP5Mjvae1BFvJMaMfEMm7O7HE1ju+7PBaYA7Y="),
 							AddedAt:     time.Date(2022, 12, 16, 14, 11, 55, 0, time.UTC),
 							PublicKey:   []byte("pQECAyYgASFYIMJLQhJxQRzhnKPTcPCUODOmxYDYo2obrm9bhp5lvSZ3IlggXjhZvJaPUqF9PXqZqTdWYPR7R+b2n/Wi+IxKKXsS4rU="),
+							UserHandle:  []byte("Ef5JiMpMRwuzauWs/9J0gQ=="),
 							DisplayName: "test",
 							Authenticator: &identity.AuthenticatorWebAuthn{
 								AAGUID:       []byte("rc4AAjW8xgpkiwsl8fBVAw=="),
@@ -3112,6 +3115,7 @@ func TestHandler(t *testing.T) {
 							ID:          []byte("THTndqZP5Mjvae1BFvJMaMfEMm7O7HE2ju+7PBaYA7Y="),
 							AddedAt:     time.Date(2022, 12, 16, 14, 11, 55, 0, time.UTC),
 							PublicKey:   []byte("pQECAyYgASFYIMJLQhJxQRzhnKPTcPCUODOmxYDYo2obrm9bhp5lvSZ3IlggXjhZvJaPUqF9PXqZqTdWYPR7R+b2n/Wi+IxKKXsS4rU="),
+							UserHandle:  []byte("Ef5JiMpMRwuzauWs/9J0gQ=="),
 							DisplayName: "test",
 							Authenticator: &identity.AuthenticatorWebAuthn{
 								AAGUID:       []byte("rc4AAjW8xgpkiwsl8fBVAw=="),
@@ -3125,6 +3129,7 @@ func TestHandler(t *testing.T) {
 							ID:          []byte("THTndqZP5Mjvae1BFvJMaMfEMm7O7HE3ju+7PBaYA7Y="),
 							AddedAt:     time.Date(2022, 12, 16, 14, 11, 55, 0, time.UTC),
 							PublicKey:   []byte("pQECAyYgASFYIMJLQhJxQRzhnKPTcPCUODOmxYDYo2obrm9bhp5lvSZ3IlggXjhZvJaPUqF9PXqZqTdWYPR7R+b2n/Wi+IxKKXsS4rU="),
+							UserHandle:  []byte("Ef5JiMpMRwuzauWs/9J0gQ=="),
 							DisplayName: "test",
 							Authenticator: &identity.AuthenticatorWebAuthn{
 								AAGUID:       []byte("rc4AAjW8xgpkiwsl8fBVAw=="),
@@ -3138,6 +3143,7 @@ func TestHandler(t *testing.T) {
 							ID:          []byte("THTndqZP5Mjvae1BFvJMaMfEMm7O7HE4ju+7PBaYA7Y="),
 							AddedAt:     time.Date(2022, 12, 16, 14, 11, 55, 0, time.UTC),
 							PublicKey:   []byte("pQECAyYgASFYIMJLQhJxQRzhnKPTcPCUODOmxYDYo2obrm9bhp5lvSZ3IlggXjhZvJaPUqF9PXqZqTdWYPR7R+b2n/Wi+IxKKXsS4rU="),
+							UserHandle:  []byte("Ef5JiMpMRwuzauWs/9J0gQ=="),
 							DisplayName: "test",
 							Authenticator: &identity.AuthenticatorWebAuthn{
 								AAGUID:       []byte("rc4AAjW8xgpkiwsl8fBVAw=="),
@@ -3148,7 +3154,6 @@ func TestHandler(t *testing.T) {
 							AttestationType: "none",
 						},
 					},
-					UserHandle: []byte("Ef5JiMpMRwuzauWs/9J0gQ=="),
 				})
 				require.NoError(t, err)
 
@@ -3165,7 +3170,7 @@ func TestHandler(t *testing.T) {
 			for ct, ctConf := range map[identity.CredentialsType][]byte{
 				identity.CredentialsTypeLookup:   []byte(`{"recovery_codes": [{"code": "aaa"}]}`),
 				identity.CredentialsTypeTOTP:     []byte(`{"totp_url":"otpauth://totp/test"}`),
-				identity.CredentialsTypeWebAuthn: []byte(`{"credentials":[{"id":"THTndqZP5Mjvae1BFvJMaMfEMm7O7HE1ju+7PBaYA7Y=","added_at":"2022-12-16T14:11:55Z","public_key":"pQECAyYgASFYIMJLQhJxQRzhnKPTcPCUODOmxYDYo2obrm9bhp5lvSZ3IlggXjhZvJaPUqF9PXqZqTdWYPR7R+b2n/Wi+IxKKXsS4rU=","display_name":"test","authenticator":{"aaguid":"rc4AAjW8xgpkiwsl8fBVAw==","sign_count":0,"clone_warning":false},"is_passwordless":false,"attestation_type":"none"}],"user_handle":"Ef5JiMpMRwuzauWs/9J0gQ=="}`),
+				identity.CredentialsTypeWebAuthn: []byte(`{"credentials":[{"id":"THTndqZP5Mjvae1BFvJMaMfEMm7O7HE1ju+7PBaYA7Y=","added_at":"2022-12-16T14:11:55Z","public_key":"pQECAyYgASFYIMJLQhJxQRzhnKPTcPCUODOmxYDYo2obrm9bhp5lvSZ3IlggXjhZvJaPUqF9PXqZqTdWYPR7R+b2n/Wi+IxKKXsS4rU=","user_handle":"Ef5JiMpMRwuzauWs/9J0gQ==","display_name":"test","authenticator":{"aaguid":"rc4AAjW8xgpkiwsl8fBVAw==","sign_count":0,"clone_warning":false},"is_passwordless":false,"attestation_type":"none"}]}`),
 			} {
 				t.Run("type=remove "+string(ct)+"/"+name, func(t *testing.T) {
 					for _, tc := range []struct {
