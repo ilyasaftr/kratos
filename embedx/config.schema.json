@@ -1874,6 +1874,13 @@
                   "type": "object",
                   "title": "WebAuthn Configuration",
                   "properties": {
+                    "credential_parameters": {
+                      "type": "array",
+                      "title": "Credential Parameters",
+                      "description": "COSE algorithm identifiers offered during registration, in preference order. Defaults to ML-DSA-44 (-48), ES384 (-35), ES256 (-7), RS256 (-257).",
+                      "items": { "type": "integer" },
+                      "default": [-48, -35, -7, -257]
+                    },
                     "passwordless": {
                       "type": "boolean",
                       "title": "Use For Passwordless Flows",
@@ -2066,6 +2073,13 @@
                           "default": "none"
                         }
                       }
+                    },
+                    "credential_parameters": {
+                      "type": "array",
+                      "title": "Credential Parameters",
+                      "description": "COSE algorithm identifiers offered during registration, in preference order. Defaults to ML-DSA-44 (-48), ES384 (-35), ES256 (-7), RS256 (-257).",
+                      "items": { "type": "integer" },
+                      "default": [-48, -35, -7, -257]
                     },
                     "timeouts": {
                       "type": "object",

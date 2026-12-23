@@ -1598,3 +1598,27 @@ const (
 	keyAdminTLSCertPath    = "serve.admin.tls.cert.path"
 	keyAdminTLSKeyPath     = "serve.admin.tls.key.path"
 )
+
+func TestCredentialParameters(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	conf, err := config.New(ctx, logrusx.New("", ""), os.Stderr, &contextx.Default{},
+		configx.WithConfigFiles("stub/.kratos.passkey.yaml"))
+	require.NoError(t, err)
+
+	// Default offer: ML-DSA-44 first, classical fallbacks after, no EdDSA.
+	for _, params := range [][]protocol.CredentialParameter{
+		conf.PasskeyCredentialParameters(ctx),
+		conf.WebAuthnCredentialParameters(ctx),
+	} {
+		require.Len(t, params, 4)
+		assert.Equal(t, int64(-48), int64(params[0].Algorithm))
+		assert.Equal(t, int64(-35), int64(params[1].Algorithm))
+		assert.Equal(t, int64(-7), int64(params[2].Algorithm))
+		assert.Equal(t, int64(-257), int64(params[3].Algorithm))
+		for _, p := range params {
+			assert.Equal(t, protocol.PublicKeyCredentialType, p.Type)
+		}
+	}
+}

@@ -264,6 +264,13 @@ func (s *Strategy) continueSettingsFlowAdd(ctx context.Context, ctxUpdate *setti
 		return errors.WithStack(herodot.ErrInternalServerError().WithReasonf("Unable to get webAuthn config.").WithDebug(err.Error()))
 	}
 
+	// Sessions begun before go-webauthn v0.18 carry no credential
+	// parameters; backfill the configured offer so in-flight ceremonies
+	// still verify against the algorithms that were offered.
+	if len(webAuthnSess.CredParams) == 0 {
+		webAuthnSess.CredParams = s.d.Config().WebAuthnCredentialParameters(ctx)
+	}
+
 	credential, err := web.CreateCredential(webauthnx.NewUser(ctxUpdate.Session.IdentityID[:], nil, web.Config), webAuthnSess, webAuthnResponse)
 	if err != nil {
 		return errors.WithStack(herodot.ErrInternalServerError().WithReasonf("Unable to create WebAuthn credential: %s", err))
@@ -388,7 +395,7 @@ func (s *Strategy) PopulateSettingsMethod(ctx context.Context, r *http.Request, 
 		return errors.WithStack(err)
 	}
 
-	option, sessionData, err := web.BeginRegistration(webauthnx.NewUser(id.ID.Bytes(), nil, web.Config), registrationOptions...)
+	option, sessionData, err := web.BeginRegistration(webauthnx.NewUser(id.ID.Bytes(), nil, web.Config), append([]webauthn.RegistrationOption{webauthn.WithCredentialParameters(s.d.Config().WebAuthnCredentialParameters(ctx))}, registrationOptions...)...)
 	if err != nil {
 		return errors.WithStack(err)
 	}

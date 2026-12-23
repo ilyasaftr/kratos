@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/go-webauthn/webauthn/protocol"
+	"github.com/go-webauthn/webauthn/protocol/webauthncose"
 	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/gofrs/uuid"
 	"github.com/inhies/go-bytesize"
@@ -194,6 +195,8 @@ const (
 	ViperKeyWebAuthnRPOrigin                                 = "selfservice.methods.webauthn.config.rp.origin"
 	ViperKeyWebAuthnRPOrigins                                = "selfservice.methods.webauthn.config.rp.origins"
 	ViperKeyWebAuthnPasswordless                             = "selfservice.methods.webauthn.config.passwordless"
+	ViperKeyWebAuthnCredentialParameters                     = "selfservice.methods.webauthn.config.credential_parameters"
+	ViperKeyPasskeyCredentialParameters                      = "selfservice.methods.passkey.config.credential_parameters"
 	ViperKeyPasskeyEnabled                                   = "selfservice.methods.passkey.enabled"
 	ViperKeyPasskeyRPDisplayName                             = "selfservice.methods.passkey.config.rp.display_name"
 	ViperKeyPasskeyRPID                                      = "selfservice.methods.passkey.config.rp.id"
@@ -1565,6 +1568,46 @@ func (p *Config) PasswordPolicyConfig(ctx context.Context) *PasswordPolicy {
 		MinPasswordLength:                uint(p.GetProvider(ctx).IntF(ViperKeyPasswordMinLength, 8)), // #nosec G115 -- negative values are prevented by the schema validation
 		IdentifierSimilarityCheckEnabled: p.GetProvider(ctx).BoolF(ViperKeyPasswordIdentifierSimilarityCheckEnabled, true),
 	}
+}
+
+// DefaultCredentialParameters is the registration algorithm offer order:
+// ML-DSA-44 first (Klawu post-quantum standard), then ES384, ES256 and
+// RS256 classical fallbacks for native platform passkeys (Apple, Google,
+// Samsung, Windows Hello) which do not support ML-DSA yet. EdDSA is
+// deliberately omitted: OWASP retires it alongside P-256.
+var DefaultCredentialParameters = []webauthncose.COSEAlgorithmIdentifier{
+	webauthncose.AlgMLDSA44,
+	webauthncose.AlgES384,
+	webauthncose.AlgES256,
+	webauthncose.AlgRS256,
+}
+
+func (p *Config) credentialParameters(ctx context.Context, key string) []protocol.CredentialParameter {
+	algs := DefaultCredentialParameters
+	var configured []int
+	if err := p.GetProvider(ctx).Unmarshal(key, &configured); err == nil && len(configured) > 0 {
+		algs = make([]webauthncose.COSEAlgorithmIdentifier, len(configured))
+		for i, a := range configured {
+			algs[i] = webauthncose.COSEAlgorithmIdentifier(a)
+		}
+	}
+	params := make([]protocol.CredentialParameter, len(algs))
+	for i, a := range algs {
+		params[i] = protocol.CredentialParameter{Type: protocol.PublicKeyCredentialType, Algorithm: a}
+	}
+	return params
+}
+
+// WebAuthnCredentialParameters returns the COSE algorithms offered during
+// webauthn registration, in preference order.
+func (p *Config) WebAuthnCredentialParameters(ctx context.Context) []protocol.CredentialParameter {
+	return p.credentialParameters(ctx, ViperKeyWebAuthnCredentialParameters)
+}
+
+// PasskeyCredentialParameters returns the COSE algorithms offered during
+// passkey registration, in preference order.
+func (p *Config) PasskeyCredentialParameters(ctx context.Context) []protocol.CredentialParameter {
+	return p.credentialParameters(ctx, ViperKeyPasskeyCredentialParameters)
 }
 
 func (p *Config) WebAuthnForPasswordless(ctx context.Context) bool {

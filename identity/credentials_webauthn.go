@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"time"
 
+	"github.com/fxamacker/cbor/v2"
 	"github.com/go-webauthn/webauthn/protocol"
 
 	"github.com/go-webauthn/webauthn/webauthn"
@@ -44,12 +45,36 @@ func CredentialFromWebAuthn(credential *webauthn.Credential, isPasswordless bool
 			BackupState:    credential.Flags.BackupState,
 		},
 	}
+	cred.Algorithm = credential.Attestation.PublicKeyAlgorithm
+	if cred.Algorithm == 0 {
+		cred.Algorithm = coseKeyAlgorithm(credential.PublicKey)
+	}
 	id := aaguid.Lookup(credential.Authenticator.AAGUID)
 	if id != nil {
 		cred.DisplayName = id.Name
+	} else if len(credential.Authenticator.AAGUID) > 0 {
+		// Unknown authenticator (for example a new ML-DSA provider absent
+		// from the bundled AAGUID table): show a generic name, not blank.
+		cred.DisplayName = "Passkey"
 	}
 
 	return cred
+}
+
+// coseKeyAlgorithm extracts the COSE_Key "alg" member (label 3) from a
+// credential public key. Returns 0 when absent or unparsable.
+func coseKeyAlgorithm(publicKey []byte) int64 {
+	var key map[int64]any
+	if err := cbor.Unmarshal(publicKey, &key); err != nil {
+		return 0
+	}
+	if alg, ok := key[3].(int64); ok {
+		return alg
+	}
+	if alg, ok := key[3].(uint64); ok {
+		return int64(alg) // #nosec G115 -- COSE algorithm identifiers fit int64
+	}
+	return 0
 }
 
 func (c CredentialsWebAuthn) ToWebAuthn() (result []webauthn.Credential) {
@@ -208,16 +233,20 @@ func (c *CredentialWebAuthn) ToWebAuthn() *webauthn.Credential {
 //
 // swagger:model identityCredentialsWebAuthn
 type CredentialWebAuthn struct {
-	ID              []byte                            `json:"id"`
-	PublicKey       []byte                            `json:"public_key"`
-	AttestationType string                            `json:"attestation_type"`
-	Authenticator   *AuthenticatorWebAuthn            `json:"authenticator,omitempty"`
-	DisplayName     string                            `json:"display_name"`
-	AddedAt         time.Time                         `json:"added_at"`
-	IsPasswordless  bool                              `json:"is_passwordless"`
-	Flags           *CredentialWebAuthnFlags          `json:"flags,omitempty"`
-	Transport       []protocol.AuthenticatorTransport `json:"transport,omitempty"`
-	Attestation     *CredentialWebAuthnAttestation    `json:"attestation,omitempty"`
+	ID              []byte                 `json:"id"`
+	PublicKey       []byte                 `json:"public_key"`
+	AttestationType string                 `json:"attestation_type"`
+	Authenticator   *AuthenticatorWebAuthn `json:"authenticator,omitempty"`
+	DisplayName     string                 `json:"display_name"`
+	// Algorithm is the COSE algorithm identifier of the credential public
+	// key (for example -48 for ML-DSA-44, -7 for ES256), recorded at
+	// registration for algorithm inventory and retirement tracking.
+	Algorithm      int64                             `json:"algorithm,omitempty"`
+	AddedAt        time.Time                         `json:"added_at"`
+	IsPasswordless bool                              `json:"is_passwordless"`
+	Flags          *CredentialWebAuthnFlags          `json:"flags,omitempty"`
+	Transport      []protocol.AuthenticatorTransport `json:"transport,omitempty"`
+	Attestation    *CredentialWebAuthnAttestation    `json:"attestation,omitempty"`
 }
 
 // CredentialWebAuthnFlags contains information about the flags of a webauthn credential.
