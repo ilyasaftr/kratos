@@ -10,7 +10,8 @@
       "type": "string"
     },
     "passkey_settings_register": {
-      "type": "string"
+      "type": "string",
+      "maxLength": 65536
     },
     "passkey_remove": {
       "type": "string"

@@ -348,7 +348,7 @@ func (s *Strategy) continueSettingsFlowAdd(ctx context.Context, ctxUpdate *setti
 		Config: web.Config,
 	}, webAuthnSess, webAuthnResponse)
 	if err != nil {
-		return errors.WithStack(herodot.ErrInternalServerError().WithReasonf("Unable to create WebAuthn credential: %s", err))
+		return errors.WithStack(webauthnx.ErrCreateCredential(err))
 	}
 
 	if len(webAuthnSess.UserID) == 0 {

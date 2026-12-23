@@ -165,12 +165,23 @@ func (c CredentialsWebAuthn) UpdateFromLogin(updated *webauthn.Credential) (chan
 		// leaves SignCount unchanged when the assertion does not advance it, so
 		// in practice updated >= stored; the strict < guards against a regressing
 		// counter ever weakening clone detection by writing a lower value.
-		if c[k].Authenticator.SignCount < updated.Authenticator.SignCount {
+		advanced := c[k].Authenticator.SignCount < updated.Authenticator.SignCount
+		if advanced {
 			c[k].Authenticator.SignCount = updated.Authenticator.SignCount
 			changed = true
 		}
-		if c[k].Authenticator.CloneWarning != updated.Authenticator.CloneWarning {
-			c[k].Authenticator.CloneWarning = updated.Authenticator.CloneWarning
+		// An advancing counter clears a previous clone warning: the
+		// authenticator has proven it holds the latest state, so the
+		// warning must not stick forever. go-webauthn copies the stored
+		// CloneWarning onto the validated credential and never clears it
+		// itself, so trusting updated.CloneWarning here would persist the
+		// warning through every later successful login.
+		cloneWarning := updated.Authenticator.CloneWarning
+		if advanced {
+			cloneWarning = false
+		}
+		if c[k].Authenticator.CloneWarning != cloneWarning {
+			c[k].Authenticator.CloneWarning = cloneWarning
 			changed = true
 		}
 

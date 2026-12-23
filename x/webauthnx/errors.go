@@ -4,8 +4,12 @@
 package webauthnx
 
 import (
+	stderrors "errors"
+
+	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/pkg/errors"
 
+	"github.com/ory/herodot"
 	"github.com/ory/jsonschema/v3"
 )
 
@@ -20,4 +24,26 @@ func ErrNotEnoughCredentials() *jsonschema.ValidationError {
 // so this guards against clients that ignore the exclusion list.
 func ErrCredentialAlreadyRegistered(instancePtr string) *jsonschema.ValidationError {
 	return &jsonschema.ValidationError{Message: "this security key or passkey is already registered with your account", InstancePtr: instancePtr}
+}
+
+// ErrCreateCredential maps a go-webauthn CreateCredential failure to the
+// HTTP error the client should see. Attestation verification failures
+// (invalid or unrequested algorithm, challenge or origin mismatch, bad
+// signature, policy restriction, ...) are caused by the submitted
+// credential, so they are 400 Bad Request, not a server fault. Only
+// failures the client cannot influence stay 500: metadata service errors,
+// library/spec features this server does not implement, and any
+// non-protocol error. The reason carries the protocol error's details
+// only; DevInfo is logged by callers, never returned.
+func ErrCreateCredential(err error) error {
+	var devErr *protocol.Error
+	if stderrors.As(err, &devErr) {
+		switch devErr.Type {
+		case protocol.ErrMetadata.Type, protocol.ErrNotImplemented.Type, protocol.ErrNotSpecImplemented.Type:
+			return herodot.ErrInternalServerError().WithReasonf("Unable to create WebAuthn credential: %s", err)
+		default:
+			return herodot.ErrBadRequest().WithReasonf("Unable to create WebAuthn credential: %s", err)
+		}
+	}
+	return herodot.ErrInternalServerError().WithReasonf("Unable to create WebAuthn credential: %s", err)
 }
