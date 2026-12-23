@@ -62,6 +62,10 @@ log:
 secrets:
   cookie:
     - PLEASE-CHANGE-ME-I-AM-VERY-INSECURE
+  default:
+    - test-default-secret-0123456789-abcdefghijklmnopqrstuvwxyz-0123456789
+  pagination:
+    - test-pagination-secret-0123456789-abcdefghijklmnopqrstuvwxyz-0123456789
   cipher:
     - 32-LONG-SECRET-NOT-SECURE-AT-ALL
 
