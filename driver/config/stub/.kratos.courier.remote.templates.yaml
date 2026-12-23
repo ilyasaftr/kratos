@@ -30,5 +30,9 @@ courier:
   template_override_path: "../../courier/template/courier/builtin/templates"
 
 secrets:
+  default:
+    - test-default-secret-0123456789-abcdefghijklmnopqrstuvwxyz-0123456789
+  pagination:
+    - test-pagination-secret-0123456789-abcdefghijklmnopqrstuvwxyz-0123456789
   cipher:
     - secret-thirty-two-character-long
