@@ -14,6 +14,8 @@ courier:
     connection_uri: smtp://foo:bar@baz/
 
 secrets:
+  cookie:
+    - session-key-7f8a9b77-1
   default:
     - test-default-secret-0123456789-abcdefghijklmnopqrstuvwxyz-0123456789
   pagination:
