@@ -29,33 +29,26 @@ func TestCipherConfigValidation(t *testing.T) {
 		)
 	}
 
-	t.Run("case=stub config with xchacha20-poly1305 and a cipher secret is accepted", func(t *testing.T) {
+	t.Run("case=stub config with aes and a cipher secret is accepted", func(t *testing.T) {
 		t.Parallel()
 		c, err := newConfig(nil)
 		require.NoError(t, err)
-		assert.Equal(t, "xchacha20-poly1305", c.CipherAlgorithm(ctx))
+		assert.Equal(t, "aes", c.CipherAlgorithm(ctx))
 	})
 
-	t.Run("case=noop without explicit opt-in is rejected", func(t *testing.T) {
-		t.Parallel()
-		_, err := newConfig(map[string]interface{}{
-			config.ViperKeyCipherAlgorithm: "noop",
+	// Plaintext and ChaCha-family ciphers are refused fail-closed; there is
+	// no opt-in.
+	for _, alg := range []string{"noop", "xchacha20-poly1305", "chacha20-poly1305"} {
+		t.Run("case="+alg+" is rejected", func(t *testing.T) {
+			t.Parallel()
+			_, err := newConfig(map[string]interface{}{
+				config.ViperKeyCipherAlgorithm: alg,
+			})
+			require.Error(t, err)
 		})
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "allow_insecure_noop")
-	})
+	}
 
-	t.Run("case=noop with explicit opt-in is accepted", func(t *testing.T) {
-		t.Parallel()
-		c, err := newConfig(map[string]interface{}{
-			config.ViperKeyCipherAlgorithm:         "noop",
-			config.ViperKeyCipherAllowInsecureNoop: true,
-		})
-		require.NoError(t, err)
-		assert.True(t, c.CipherAllowInsecureNoop(ctx))
-	})
-
-	t.Run("case=real algorithm without a usable cipher secret is rejected", func(t *testing.T) {
+	t.Run("case=aes without a usable cipher secret is rejected", func(t *testing.T) {
 		t.Parallel()
 		_, err := newConfig(map[string]interface{}{
 			config.ViperKeyCipherAlgorithm: "aes",
@@ -64,8 +57,8 @@ func TestCipherConfigValidation(t *testing.T) {
 		require.Error(t, err)
 	})
 
-	t.Run("case=default algorithm is xchacha20-poly1305", func(t *testing.T) {
+	t.Run("case=default algorithm is aes (AES-256-GCM)", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, "xchacha20-poly1305", config.DefaultCipherAlgorithm)
+		assert.Equal(t, "aes", config.DefaultCipherAlgorithm)
 	})
 }

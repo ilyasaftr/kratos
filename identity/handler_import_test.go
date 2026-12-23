@@ -373,7 +373,7 @@ func TestImportLookupSecretCredentials(t *testing.T) {
 			},
 			credentials: &AdminIdentityImportCredentialsLookupSecret{
 				Config: AdminIdentityImportCredentialsLookupSecretConfig{
-					Codes: []RecoveryCode{
+					Codes: []AdminIdentityImportLookupCode{
 						{Code: "code1"},
 						{Code: "code2"},
 					},
@@ -390,7 +390,7 @@ func TestImportLookupSecretCredentials(t *testing.T) {
 					Credentials{},
 					CredentialsLookupConfig{
 						RecoveryCodes: []RecoveryCode{
-							{Code: "existing-code"},
+							{CodeHash: HashRecoveryCode("existing-code")},
 						},
 					},
 				)
@@ -398,7 +398,7 @@ func TestImportLookupSecretCredentials(t *testing.T) {
 			},
 			credentials: &AdminIdentityImportCredentialsLookupSecret{
 				Config: AdminIdentityImportCredentialsLookupSecretConfig{
-					Codes: []RecoveryCode{
+					Codes: []AdminIdentityImportLookupCode{
 						{Code: "new-code1"},
 						{Code: "new-code2"},
 					},
@@ -433,12 +433,12 @@ func TestImportLookupSecretCredentials(t *testing.T) {
 
 			// Verify specific codes based on a test case
 			if tc.name == "new lookup secret credential" {
-				assert.Contains(t, getCodeValues(config.RecoveryCodes), "code1")
-				assert.Contains(t, getCodeValues(config.RecoveryCodes), "code2")
+				assert.Contains(t, getCodeValues(config.RecoveryCodes), HashRecoveryCode("code1"))
+				assert.Contains(t, getCodeValues(config.RecoveryCodes), HashRecoveryCode("code2"))
 			} else {
-				assert.Contains(t, getCodeValues(config.RecoveryCodes), "existing-code")
-				assert.Contains(t, getCodeValues(config.RecoveryCodes), "new-code1")
-				assert.Contains(t, getCodeValues(config.RecoveryCodes), "new-code2")
+				assert.Contains(t, getCodeValues(config.RecoveryCodes), HashRecoveryCode("existing-code"))
+				assert.Contains(t, getCodeValues(config.RecoveryCodes), HashRecoveryCode("new-code1"))
+				assert.Contains(t, getCodeValues(config.RecoveryCodes), HashRecoveryCode("new-code2"))
 			}
 		})
 	}
@@ -850,7 +850,7 @@ func TestImportTOTPCredentials(t *testing.T) {
 			},
 			credentials: &AdminIdentityImportCredentialsTOTP{
 				Config: AdminIdentityImportCredentialsTOTPConfig{
-					TOTPURL: "otpauth://totp/Example:alice@example.com?secret=JBSWY3DPEHPK3PXP&issuer=Example",
+					TOTPURL: "otpauth://totp/Example:alice@example.com?secret=JBSWY3DPEHPK3PXP&issuer=Example&algorithm=SHA512",
 				},
 			},
 			verify: func(t *testing.T, i *Identity) {
@@ -860,7 +860,7 @@ func TestImportTOTPCredentials(t *testing.T) {
 				var config CredentialsTOTPConfig
 				require.NoError(t, json.Unmarshal(creds.Config, &config))
 
-				assert.Equal(t, "otpauth://totp/Example:alice@example.com?secret=JBSWY3DPEHPK3PXP&issuer=Example", config.TOTPURL)
+				assert.Equal(t, "otpauth://totp/Example:alice@example.com?secret=JBSWY3DPEHPK3PXP&issuer=Example&algorithm=SHA512", config.TOTPURL)
 				// The importer leaves Identifiers empty because the identity ID
 				// is not yet known. The persister defaults it to the persisted
 				// identity ID at credential-create time. See
@@ -876,7 +876,7 @@ func TestImportTOTPCredentials(t *testing.T) {
 					CredentialsTypeTOTP,
 					Credentials{},
 					CredentialsTOTPConfig{
-						TOTPURL: "otpauth://totp/Example:alice@example.com?secret=OLDSECRET&issuer=Example",
+						TOTPURL: "otpauth://totp/Example:alice@example.com?secret=OLDSECRET&issuer=Example&algorithm=SHA512",
 					},
 				)
 				require.NoError(t, err)
@@ -884,7 +884,7 @@ func TestImportTOTPCredentials(t *testing.T) {
 			},
 			credentials: &AdminIdentityImportCredentialsTOTP{
 				Config: AdminIdentityImportCredentialsTOTPConfig{
-					TOTPURL: "otpauth://totp/Example:alice@example.com?secret=NEWSECRET&issuer=Example",
+					TOTPURL: "otpauth://totp/Example:alice@example.com?secret=NEWSECRET&issuer=Example&algorithm=SHA512",
 				},
 			},
 			verify: func(t *testing.T, i *Identity) {
@@ -895,7 +895,7 @@ func TestImportTOTPCredentials(t *testing.T) {
 				require.NoError(t, json.Unmarshal(creds.Config, &config))
 
 				// Should have the new TOTP URL
-				assert.Equal(t, "otpauth://totp/Example:alice@example.com?secret=NEWSECRET&issuer=Example", config.TOTPURL)
+				assert.Equal(t, "otpauth://totp/Example:alice@example.com?secret=NEWSECRET&issuer=Example&algorithm=SHA512", config.TOTPURL)
 			},
 		},
 	}
@@ -915,7 +915,7 @@ func TestImportTOTPCredentials(t *testing.T) {
 func getCodeValues(codes []RecoveryCode) []string {
 	var values []string
 	for _, code := range codes {
-		values = append(values, code.Code)
+		values = append(values, code.CodeHash)
 	}
 	return values
 }

@@ -26,7 +26,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
-	"golang.org/x/crypto/bcrypt"
 
 	"github.com/ory/kratos/driver/config"
 	"github.com/ory/kratos/hash"
@@ -46,17 +45,9 @@ import (
 
 var ignoreDefault = []string{"id", "schema_url", "state_changed_at", "created_at", "updated_at"}
 
-// sharedBcryptTestHash is a single bcrypt hash precomputed at MinCost and
-// reused by every fixture identity in batch-import tests. The tests assert
-// on storage/identity-creation behavior, not password verification, so the
-// concrete hash value is irrelevant — only the format matters.
-var sharedBcryptTestHash = func() string {
-	g, err := bcrypt.GenerateFromPassword([]byte("password"), bcrypt.MinCost)
-	if err != nil {
-		panic(err)
-	}
-	return string(g)
-}()
+// sharedPbkdf2TestHash is a PBKDF2-HMAC-SHA-512 hash of "123456" reused by
+// fixture identities in batch-import tests.
+const sharedPbkdf2TestHash = "$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$7hRed4bGU0WkahvmPXpc0emcW3B5qmVf46+JoZ0+6f1Mw8cay3uG/G3ms/Rrnu7gCG6bszo0M8Qp7AUC5SI73g=="
 
 func TestHandler(t *testing.T) {
 	t.Parallel()
@@ -353,63 +344,35 @@ func TestHandler(t *testing.T) {
 		})
 
 		t.Run("with hashed passwords", func(t *testing.T) {
-			for i, tt := range []struct{ name, hash, pass string }{
-				{
-					name: "pkbdf2",
-					hash: "$pbkdf2-sha256$i=1000,l=128$e8/arsEf4cvQihdNgqj0Nw$5xQQKNTyeTHx2Ld5/JDE7A",
-					pass: "123456",
-				}, {
-					name: "bcrypt2",
-					hash: "$2a$10$ZsCsoVQ3xfBG/K2z2XpBf.tm90GZmtOqtqWcB5.pYd5Eq8y7RlDyq",
-					pass: "123456",
-				}, {
-					name: "argon2i",
-					hash: "$argon2i$v=19$m=65536,t=3,p=4$STVE4CQ9qQ1dK/j224VMbA$o8b+k5wdHgBqf7ES+aWG2K7Y9diQ6ahEhbW8zcstXGo",
-					pass: "123456",
-				}, {
-					name: "argon2id",
-					hash: "$argon2id$v=19$m=16,t=2,p=1$bVI1aE1SaTV6SGQ3bzdXdw$fnjCcZYmEPOUOjYXsT92Cg",
-					pass: "123456",
-				}, {
-					name: "scrypt",
-					hash: "$scrypt$ln=16384,r=8,p=1$ZtQva9xCHzlSELH/mA7Kj5KjH2tCrkbwYzdxknkL0QQ=$pnTcXKaWVT+FwFDdk3vO1K0J7ZgOxdSU1tCJNYmn8zI=",
-					pass: "123456",
-				}, {
-					name: "md5",
-					hash: "$md5$4QrcOUm6Wau+VuBX8g+IPg==",
-					pass: "123456",
-				}, {
-					name: "SSHA",
-					hash: "{SSHA}JFZFs0oHzxbMwkSJmYVeI8MnTDy/276a",
-					pass: "test123",
-				}, {
-					name: "SSHA256",
-					hash: "{SSHA256}czO44OTV17PcF1cRxWrLZLy9xHd7CWyVYplr1rOhuMlx/7IK",
-					pass: "test123",
-				}, {
-					name: "SSHA512",
-					hash: "{SSHA512}xPUl/px+1cG55rUH4rzcwxdOIPSB2TingLpiJJumN2xyDWN4Ix1WQG3ihnvHaWUE8MYNkvMi5rf0C9NYixHsE6Yh59M=",
-					pass: "test123",
-				}, {
-					name: "hmac",
-					hash: "$hmac-sha256$YjhhZDA4YTNhNTQ3ZTM1ODI5YjgyMWI3NTM3MDMwMWRkOGM0YjA2YmRkNzc3MWY5YjU0MWE3NTkxNDA2ODcxOA==$MTIzNDU2",
-					pass: "123456",
-				},
+			// PBKDF2-HMAC-SHA-512 is the only importable password hash.
+			t.Run("hash=pbkdf2-sha512", func(t *testing.T) {
+				res := send(t, adminTS, "POST", "/identities", http.StatusCreated, identity.CreateIdentityBody{
+					Traits: []byte(`{"email": "import-hash-pbkdf2@ory.sh"}`),
+					Credentials: &identity.IdentityWithCredentials{Password: &identity.AdminIdentityImportCredentialsPassword{
+						Config: identity.AdminIdentityImportCredentialsPasswordConfig{HashedPassword: "$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$7hRed4bGU0WkahvmPXpc0emcW3B5qmVf46+JoZ0+6f1Mw8cay3uG/G3ms/Rrnu7gCG6bszo0M8Qp7AUC5SI73g=="},
+					}},
+				})
+				actual, err := reg.PrivilegedIdentityPool().GetIdentityConfidential(t.Context(), uuid.FromStringOrNil(res.Get("id").String()))
+				require.NoError(t, err)
+				require.NoError(t, hash.Compare(t.Context(), []byte("123456"), []byte(gjson.GetBytes(actual.Credentials[identity.CredentialsTypePassword].Config, "hashed_password").String())))
+			})
+
+			// Legacy formats are rejected fail-closed. (Rejection fixtures.)
+			for i, tt := range []struct{ name, hash string }{
+				{name: "pbkdf2-sha256", hash: "$pbkdf2-sha256$i=1000,l=128$e8/arsEf4cvQihdNgqj0Nw$5xQQKNTyeTHx2Ld5/JDE7A"},
+				{name: "bcrypt", hash: "$2a$10$ZsCsoVQ3xfBG/K2z2XpBf.tm90GZmtOqtqWcB5.pYd5Eq8y7RlDyq"},
+				{name: "argon2id", hash: "$argon2id$v=19$m=16,t=2,p=1$bVI1aE1SaTV6SGQ3bzdXdw$fnjCcZYmEPOUOjYXsT92Cg"},
+				{name: "scrypt", hash: "$scrypt$ln=16384,r=8,p=1$ZtQva9xCHzlSELH/mA7Kj5KjH2tCrkbwYzdxknkL0QQ=$pnTcXKaWVT+FwFDdk3vO1K0J7ZgOxdSU1tCJNYmn8zI="},
+				{name: "md5", hash: "$md5$4QrcOUm6Wau+VuBX8g+IPg=="},
 			} {
-				t.Run("hash="+tt.name, func(t *testing.T) {
-					traits := fmt.Sprintf(`{"email": "import-hash-%d@ory.sh"}`, i)
-					res := send(t, adminTS, "POST", "/identities", http.StatusCreated, identity.CreateIdentityBody{
+				t.Run("rejects hash="+tt.name, func(t *testing.T) {
+					traits := fmt.Sprintf(`{"email": "import-hash-reject-%d@ory.sh"}`, i)
+					send(t, adminTS, "POST", "/identities", http.StatusBadRequest, identity.CreateIdentityBody{
 						Traits: []byte(traits),
 						Credentials: &identity.IdentityWithCredentials{Password: &identity.AdminIdentityImportCredentialsPassword{
 							Config: identity.AdminIdentityImportCredentialsPasswordConfig{HashedPassword: tt.hash},
 						}},
 					})
-					actual, err := reg.PrivilegedIdentityPool().GetIdentityConfidential(t.Context(), uuid.FromStringOrNil(res.Get("id").String()))
-					require.NoError(t, err)
-
-					snapshotx.SnapshotT(t, identity.WithCredentialsAndAdminMetadataInJSON(*actual), snapshotx.ExceptNestedKeys(ignoreDefault...), snapshotx.ExceptNestedKeys("hashed_password"))
-
-					require.NoError(t, hash.Compare(t.Context(), []byte(tt.pass), []byte(gjson.GetBytes(actual.Credentials[identity.CredentialsTypePassword].Config, "hashed_password").String())))
 				})
 			}
 		})
@@ -634,7 +597,7 @@ func TestHandler(t *testing.T) {
 					identity.CredentialsTypePassword: {
 						Type:        identity.CredentialsTypePassword,
 						Identifiers: []string{"find.by.identifier@bar.com"},
-						Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$2a$08$.cOYmAd.vCpDOoiVJrO5B.hjTLKQQ6cAK40u8uB.FnZDyPvVvQ9Q."}`), // foobar
+						Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$FWhvU3QKcLm6ijttVlNZ31UoOxv/YMWBtDb5uFEwojbkqthQflggqAFpsjkULXK3HZ23dLZX+XT3Fdgjjy6jjw=="}`), // foobar
 					},
 					identity.CredentialsTypeOIDC: {
 						Type:        identity.CredentialsTypeOIDC,
@@ -941,7 +904,7 @@ func TestHandler(t *testing.T) {
 				Credentials: &identity.IdentityWithCredentials{
 					LookupSecret: &identity.AdminIdentityImportCredentialsLookupSecret{
 						Config: identity.AdminIdentityImportCredentialsLookupSecretConfig{
-							Codes: []identity.RecoveryCode{
+							Codes: []identity.AdminIdentityImportLookupCode{
 								{Code: "first-code"},
 								{Code: "second-code"},
 							},
@@ -961,8 +924,8 @@ func TestHandler(t *testing.T) {
 
 			codes := getCodeValues(config.RecoveryCodes)
 			assert.Len(t, codes, 2)
-			assert.Contains(t, codes, "first-code")
-			assert.Contains(t, codes, "second-code")
+			assert.Contains(t, codes, identity.HashRecoveryCode("first-code"))
+			assert.Contains(t, codes, identity.HashRecoveryCode("second-code"))
 
 			// Now update the identity with new lookup secret credentials
 			send(t, adminTS, "PUT", "/identities/"+id, http.StatusOK, &identity.UpdateIdentityBody{
@@ -970,7 +933,7 @@ func TestHandler(t *testing.T) {
 				Credentials: &identity.IdentityWithCredentials{
 					LookupSecret: &identity.AdminIdentityImportCredentialsLookupSecret{
 						Config: identity.AdminIdentityImportCredentialsLookupSecretConfig{
-							Codes: []identity.RecoveryCode{
+							Codes: []identity.AdminIdentityImportLookupCode{
 								{Code: "third-code"},
 								{Code: "fourth-code"},
 							},
@@ -989,10 +952,10 @@ func TestHandler(t *testing.T) {
 
 			codes = getCodeValues(config.RecoveryCodes)
 			assert.Len(t, codes, 4) // The codes should be combined, not replaced
-			assert.Contains(t, codes, "first-code")
-			assert.Contains(t, codes, "second-code")
-			assert.Contains(t, codes, "third-code")
-			assert.Contains(t, codes, "fourth-code")
+			assert.Contains(t, codes, identity.HashRecoveryCode("first-code"))
+			assert.Contains(t, codes, identity.HashRecoveryCode("second-code"))
+			assert.Contains(t, codes, identity.HashRecoveryCode("third-code"))
+			assert.Contains(t, codes, identity.HashRecoveryCode("fourth-code"))
 
 			// Verify that the traits were also updated
 			assert.Equal(t, "lookup-import-updated@ory.sh", gjson.GetBytes(actual.Traits, "email").String())
@@ -1020,7 +983,7 @@ func TestHandler(t *testing.T) {
 				Credentials: &identity.IdentityWithCredentials{
 					TOTP: &identity.AdminIdentityImportCredentialsTOTP{
 						Config: identity.AdminIdentityImportCredentialsTOTPConfig{
-							TOTPURL: "totp://example.com?secret=JBSWY3DPEHPK3PXP&issuer=ORY", // Example TOTP URL
+							TOTPURL: "totp://example.com?secret=JBSWY3DPEHPK3PXP&issuer=ORY&algorithm=SHA512", // Example TOTP URL
 						},
 					},
 				},
@@ -1033,7 +996,7 @@ func TestHandler(t *testing.T) {
 			// Verify TOTP credentials were created
 			require.Contains(t, actual.Credentials, identity.CredentialsTypeTOTP)
 			totpConfig := gjson.GetBytes(actual.Credentials[identity.CredentialsTypeTOTP].Config, "totp_url")
-			assert.Equal(t, "totp://example.com?secret=JBSWY3DPEHPK3PXP&issuer=ORY", totpConfig.String(), "TOTP secret should be stored correctly")
+			assert.Equal(t, "totp://example.com?secret=JBSWY3DPEHPK3PXP&issuer=ORY&algorithm=SHA512", totpConfig.String(), "TOTP secret should be stored correctly")
 
 			// Now update the identity with new TOTP credentials
 			send(t, adminTS, "PUT", "/identities/"+id, http.StatusOK, &identity.UpdateIdentityBody{
@@ -1041,7 +1004,7 @@ func TestHandler(t *testing.T) {
 				Credentials: &identity.IdentityWithCredentials{
 					TOTP: &identity.AdminIdentityImportCredentialsTOTP{
 						Config: identity.AdminIdentityImportCredentialsTOTPConfig{
-							TOTPURL: "totp://example.com?secret=NBSWY3DPEHPK3PXQ&issuer=ORY", // Example TOTP URL
+							TOTPURL: "totp://example.com?secret=NBSWY3DPEHPK3PXQ&issuer=ORY&algorithm=SHA512", // Example TOTP URL
 						},
 					},
 				},
@@ -1054,7 +1017,7 @@ func TestHandler(t *testing.T) {
 			// Check if TOTP credentials were updated correctly
 			require.Contains(t, actual.Credentials, identity.CredentialsTypeTOTP)
 			totpConfig = gjson.GetBytes(actual.Credentials[identity.CredentialsTypeTOTP].Config, "totp_url")
-			assert.Equal(t, "totp://example.com?secret=NBSWY3DPEHPK3PXQ&issuer=ORY", totpConfig.String(), "TOTP secret should be updated correctly")
+			assert.Equal(t, "totp://example.com?secret=NBSWY3DPEHPK3PXQ&issuer=ORY&algorithm=SHA512", totpConfig.String(), "TOTP secret should be updated correctly")
 
 			// Verify that the traits were also updated
 			assert.Equal(t, "totp-import-updated@ory.sh", gjson.GetBytes(actual.Traits, "email").String())
@@ -2950,7 +2913,7 @@ func TestHandler(t *testing.T) {
 				i := createIdentity(M{
 					identity.CredentialsTypePassword: {
 						Identifiers: []string{x.NewUUID().String()},
-						Config:      []byte(`{"hashed_password":"$2a$08$.cOYmAd.vCpDOoiVJrO5B.hjTLKQQ6cAK40u8uB.FnZDyPvVvQ9Q."}`), // foobar
+						Config:      []byte(`{"hashed_password":"$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$FWhvU3QKcLm6ijttVlNZ31UoOxv/YMWBtDb5uFEwojbkqthQflggqAFpsjkULXK3HZ23dLZX+XT3Fdgjjy6jjw=="}`), // foobar
 					},
 					identity.CredentialsTypeWebAuthn: {
 						Identifiers: []string{x.NewUUID().String()},
@@ -3169,7 +3132,7 @@ func TestHandler(t *testing.T) {
 			})
 			for ct, ctConf := range map[identity.CredentialsType][]byte{
 				identity.CredentialsTypeLookup:   []byte(`{"recovery_codes": [{"code": "aaa"}]}`),
-				identity.CredentialsTypeTOTP:     []byte(`{"totp_url":"otpauth://totp/test"}`),
+				identity.CredentialsTypeTOTP:     []byte(`{"totp_url":"otpauth://totp/test?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&algorithm=SHA512"}`),
 				identity.CredentialsTypeWebAuthn: []byte(`{"credentials":[{"id":"THTndqZP5Mjvae1BFvJMaMfEMm7O7HE1ju+7PBaYA7Y=","added_at":"2022-12-16T14:11:55Z","public_key":"pQECAyYgASFYIMJLQhJxQRzhnKPTcPCUODOmxYDYo2obrm9bhp5lvSZ3IlggXjhZvJaPUqF9PXqZqTdWYPR7R+b2n/Wi+IxKKXsS4rU=","user_handle":"Ef5JiMpMRwuzauWs/9J0gQ==","display_name":"test","authenticator":{"aaguid":"rc4AAjW8xgpkiwsl8fBVAw==","sign_count":0,"clone_warning":false},"is_passwordless":false,"attestation_type":"none"}]}`),
 			} {
 				t.Run("type=remove "+string(ct)+"/"+name, func(t *testing.T) {
@@ -3366,7 +3329,7 @@ func validCreateIdentityBody(t *testing.T, prefix string, i int, plainPassword b
 		Password: fmt.Sprintf("password-%d", i),
 	}
 	if !plainPassword {
-		conf.Password = sharedBcryptTestHash
+		conf.Password = sharedPbkdf2TestHash
 	}
 	externalID := ""
 	if i%2 == 0 {
@@ -3409,7 +3372,7 @@ func assertJSONArrayElementsMatch(t *testing.T, expected, actual gjson.Result, m
 func getCodeValues(codes []identity.RecoveryCode) []string {
 	var values []string
 	for _, code := range codes {
-		values = append(values, code.Code)
+		values = append(values, code.CodeHash)
 	}
 	return values
 }

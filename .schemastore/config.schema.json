@@ -178,12 +178,40 @@
             },
             {
               "$ref": "#/definitions/webHookAuthBasicAuthProperties"
+            },
+            {
+              "$ref": "#/definitions/webHookAuthHmacSha512Properties"
             }
           ]
         },
         "additionalProperties": false
       },
       "additionalProperties": false
+    },
+    "webHookAuthHmacSha512Properties": {
+      "properties": {
+        "type": {
+          "const": "hmac_sha512"
+        },
+        "config": {
+          "type": "object",
+          "properties": {
+            "secret": {
+              "type": "string",
+              "minLength": 64,
+              "description": "The HMAC-SHA-512 signing secret, at least 64 characters. The signature is sent as t=<unix>,v1=<hex> over <t>.<body>."
+            },
+            "header": {
+              "type": "string",
+              "description": "The signature header name. Defaults to X-Klawu-Webhook-Signature."
+            }
+          },
+          "additionalProperties": false,
+          "required": ["secret"]
+        }
+      },
+      "additionalProperties": false,
+      "required": ["type", "config"]
     },
     "webHookAuthApiKeyProperties": {
       "properties": {
@@ -316,6 +344,9 @@
                 },
                 {
                   "$ref": "#/definitions/webHookAuthBasicAuthProperties"
+                },
+                {
+                  "$ref": "#/definitions/webHookAuthHmacSha512Properties"
                 }
               ]
             },
@@ -436,7 +467,7 @@
         },
         "provider": {
           "title": "Provider",
-          "description": "Can be one of github, github-app, gitlab, generic, google, microsoft, discord, salesforce, slack, facebook, auth0, vk, yandex, apple, spotify, netid, dingtalk, patreon, amazon.",
+          "description": "Can be one of github, github-app, gitlab, generic, google, microsoft, discord, salesforce, slack, facebook, auth0, vk, yandex, spotify, netid, dingtalk, patreon, amazon.",
           "type": "string",
           "enum": [
             "github",
@@ -452,7 +483,6 @@
             "auth0",
             "vk",
             "yandex",
-            "apple",
             "spotify",
             "netid",
             "dingtalk",
@@ -531,26 +561,6 @@
           "default": "userinfo",
           "examples": ["userinfo"]
         },
-        "apple_team_id": {
-          "title": "Apple Developer Team ID",
-          "description": "Apple Developer Team ID needed for generating a JWT token for client secret",
-          "type": "string",
-          "examples": ["KP76DQS54M"]
-        },
-        "apple_private_key_id": {
-          "title": "Apple Private Key Identifier",
-          "description": "Sign In with Apple Private Key Identifier needed for generating a JWT token for client secret",
-          "type": "string",
-          "examples": ["UX56C66723"]
-        },
-        "apple_private_key": {
-          "title": "Apple Private Key",
-          "description": "Sign In with Apple Private Key needed for generating a JWT token for client secret",
-          "type": "string",
-          "examples": [
-            "-----BEGIN PRIVATE KEY-----\n........\n-----END PRIVATE KEY-----"
-          ]
-        },
         "requested_claims": {
           "$ref": "#/definitions/OIDCClaims"
         },
@@ -605,7 +615,7 @@
         }
       },
       "additionalProperties": false,
-      "required": ["id", "provider", "client_id", "mapper_url"],
+      "required": ["id", "provider", "client_id", "client_secret", "mapper_url"],
       "allOf": [
         {
           "if": {
@@ -626,70 +636,6 @@
               },
               "required": ["microsoft_tenant"]
             }
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "provider": {
-                "const": "apple"
-              }
-            },
-            "required": ["provider"]
-          },
-          "then": {
-            "not": {
-              "properties": {
-                "client_secret": {
-                  "type": "string",
-                  "minLength": 1
-                }
-              },
-              "required": ["client_secret"]
-            },
-            "required": [
-              "apple_private_key_id",
-              "apple_private_key",
-              "apple_team_id"
-            ]
-          },
-          "else": {
-            "required": ["client_secret"],
-            "allOf": [
-              {
-                "not": {
-                  "properties": {
-                    "apple_team_id": {
-                      "type": "string",
-                      "minLength": 1
-                    }
-                  },
-                  "required": ["apple_team_id"]
-                }
-              },
-              {
-                "not": {
-                  "properties": {
-                    "apple_private_key_id": {
-                      "type": "string",
-                      "minLength": 1
-                    }
-                  },
-                  "required": ["apple_private_key_id"]
-                }
-              },
-              {
-                "not": {
-                  "properties": {
-                    "apple_private_key": {
-                      "type": "string",
-                      "minLength": 1
-                    }
-                  },
-                  "required": ["apple_private_key"]
-                }
-              }
-            ]
           }
         }
       ]
@@ -1724,6 +1670,9 @@
                                 },
                                 {
                                   "$ref": "#/definitions/webHookAuthBasicAuthProperties"
+                                },
+                                {
+                                  "$ref": "#/definitions/webHookAuthHmacSha512Properties"
                                 }
                               ]
                             },
@@ -2673,72 +2622,32 @@
       "properties": {
         "algorithm": {
           "title": "Password hashing algorithm",
-          "description": "One of the values: argon2, bcrypt.\nAny other hashes will be migrated to the set algorithm once an identity authenticates using their password.",
+          "description": "PBKDF2-HMAC-SHA-512 is the only supported password hashing algorithm (CNSA-2.0-aligned).",
           "type": "string",
-          "default": "bcrypt",
-          "enum": ["argon2", "bcrypt"]
+          "default": "pbkdf2",
+          "enum": ["pbkdf2"]
         },
-        "argon2": {
-          "title": "Configuration for the Argon2id hasher.",
+        "pbkdf2": {
+          "title": "Configuration for the PBKDF2-HMAC-SHA-512 hasher.",
           "type": "object",
+          "additionalProperties": false,
           "properties": {
-            "memory": {
-              "type": "string",
-              "pattern": "^[0-9]+(B|KB|MB|GB|TB|PB|EB)",
-              "default": "128MB"
-            },
             "iterations": {
               "type": "integer",
               "minimum": 1,
-              "default": 1
-            },
-            "parallelism": {
-              "type": "integer",
-              "minimum": 1,
-              "description": "Number of parallel workers, defaults to 2*runtime.NumCPU()."
+              "default": 210000,
+              "description": "PBKDF2 iterations. Values below 210000 (OWASP minimum for HMAC-SHA-512) are raised to 210000 outside dev mode."
             },
             "salt_length": {
               "type": "integer",
               "minimum": 16,
-              "default": 16
+              "default": 32
             },
             "key_length": {
               "type": "integer",
-              "minimum": 16,
-              "default": 32
-            },
-            "expected_duration": {
-              "description": "The time a hashing operation (~login latency) should take.",
-              "type": "string",
-              "pattern": "^([0-9]+(ns|us|ms|s|m|h))+$",
-              "default": "500ms"
-            },
-            "expected_deviation": {
-              "description": "The standard deviation expected for hashing operations. If this value is exceeded you will be warned in the logs to adjust the parameters.",
-              "type": "string",
-              "pattern": "^([0-9]+(ns|us|ms|s|m|h))+$",
-              "default": "500ms"
-            },
-            "dedicated_memory": {
-              "description": "The memory dedicated for Kratos. As password hashing is very resource intense, Kratos will monitor the memory consumption and warn about high values.",
-              "type": "string",
-              "pattern": "^[0-9]+(B|KB|MB|GB|TB|PB|EB)",
-              "default": "1GB"
-            }
-          },
-          "additionalProperties": false
-        },
-        "bcrypt": {
-          "title": "Configuration for the Bcrypt hasher. Minimum is 4 when --dev flag is used and 12 otherwise.",
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["cost"],
-          "properties": {
-            "cost": {
-              "type": "integer",
-              "minimum": 4,
-              "maximum": 31,
-              "default": 12
+              "minimum": 32,
+              "maximum": 128,
+              "default": 64
             }
           }
         }
@@ -2751,16 +2660,10 @@
       "properties": {
         "algorithm": {
           "title": "ciphering algorithm",
-          "description": "One of the values: xchacha20-poly1305 (default), aes, noop. noop stores sensitive data in plaintext and is refused unless ciphers.allow_insecure_noop is true. A real algorithm requires a 32-character secrets.cipher secret.",
+          "description": "AES-256-GCM is the only supported at-rest cipher (CNSA-2.0-aligned). Requires a 32-character secrets.cipher secret.",
           "type": "string",
-          "default": "xchacha20-poly1305",
-          "enum": ["noop", "aes", "xchacha20-poly1305"]
-        },
-        "allow_insecure_noop": {
-          "title": "Allow insecure noop cipher",
-          "description": "Explicitly accept plaintext storage of cipher-protected data (such as OIDC provider tokens) when ciphers.algorithm is noop. Defaults to false; noop is refused without this opt-in.",
-          "type": "boolean",
-          "default": false
+          "default": "aes",
+          "enum": ["aes"]
         }
       }
     },
@@ -3171,7 +3074,7 @@
                     "const": "aes"
                   },
                   {
-                    "const": "xchacha20-poly1305"
+                    "const": "aes"
                   }
                 ]
               }

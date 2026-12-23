@@ -33,16 +33,23 @@ func TestCredentialConversion(t *testing.T) {
 	actual := CredentialFromWebAuthn(expected, false, userHandle).ToWebAuthn()
 	assert.Equal(t, expected, actual)
 
-	actualList := CredentialsWebAuthn{*CredentialFromWebAuthn(expected, false, userHandle)}.ToWebAuthnFiltered(AuthenticatorAssuranceLevel2, nil)
+	// Stored credentials carry their COSE algorithm; ES256 (-7) is an
+	// allowed fallback, so the AAL filters below see the credential.
+	stored := func(passwordless bool) CredentialWebAuthn {
+		c := *CredentialFromWebAuthn(expected, passwordless, userHandle)
+		c.Algorithm = -7
+		return c
+	}
+	actualList := CredentialsWebAuthn{stored(false)}.ToWebAuthnFiltered(AuthenticatorAssuranceLevel2, nil)
 	assert.Equal(t, []webauthn.Credential{*expected}, actualList)
 
-	actualList = CredentialsWebAuthn{*CredentialFromWebAuthn(expected, true, userHandle)}.ToWebAuthnFiltered(AuthenticatorAssuranceLevel1, nil)
+	actualList = CredentialsWebAuthn{stored(true)}.ToWebAuthnFiltered(AuthenticatorAssuranceLevel1, nil)
 	assert.Equal(t, []webauthn.Credential{*expected}, actualList)
 
-	actualList = CredentialsWebAuthn{*CredentialFromWebAuthn(expected, true, userHandle)}.ToWebAuthnFiltered(AuthenticatorAssuranceLevel2, nil)
+	actualList = CredentialsWebAuthn{stored(true)}.ToWebAuthnFiltered(AuthenticatorAssuranceLevel2, nil)
 	assert.Len(t, actualList, 0)
 
-	actualList = CredentialsWebAuthn{*CredentialFromWebAuthn(expected, false, userHandle)}.ToWebAuthnFiltered(AuthenticatorAssuranceLevel1, nil)
+	actualList = CredentialsWebAuthn{stored(false)}.ToWebAuthnFiltered(AuthenticatorAssuranceLevel1, nil)
 	assert.Len(t, actualList, 0)
 
 	fromWebAuthn := CredentialFromWebAuthn(expected, true, userHandle)
@@ -193,11 +200,11 @@ func TestUpdateFromLogin(t *testing.T) {
 }
 
 func TestPasswordlessOnly(t *testing.T) {
-	a := *CredentialFromWebAuthn(&webauthn.Credential{ID: []byte("a")}, false, []byte("handle-a"))
-	b := *CredentialFromWebAuthn(&webauthn.Credential{ID: []byte("b")}, false, []byte("handle-b"))
-	c := *CredentialFromWebAuthn(&webauthn.Credential{ID: []byte("c")}, true, []byte("handle-c"))
-	d := *CredentialFromWebAuthn(&webauthn.Credential{ID: []byte("d")}, false, []byte("handle-d"))
-	e := *CredentialFromWebAuthn(&webauthn.Credential{ID: []byte("e")}, true, []byte("handle-e"))
+	a := *CredentialFromWebAuthn(&webauthn.Credential{ID: []byte("a"), Attestation: webauthn.CredentialAttestation{PublicKeyAlgorithm: -7}}, false, []byte("handle-a"))
+	b := *CredentialFromWebAuthn(&webauthn.Credential{ID: []byte("b"), Attestation: webauthn.CredentialAttestation{PublicKeyAlgorithm: -7}}, false, []byte("handle-b"))
+	c := *CredentialFromWebAuthn(&webauthn.Credential{ID: []byte("c"), Attestation: webauthn.CredentialAttestation{PublicKeyAlgorithm: -7}}, true, []byte("handle-c"))
+	d := *CredentialFromWebAuthn(&webauthn.Credential{ID: []byte("d"), Attestation: webauthn.CredentialAttestation{PublicKeyAlgorithm: -7}}, false, []byte("handle-d"))
+	e := *CredentialFromWebAuthn(&webauthn.Credential{ID: []byte("e"), Attestation: webauthn.CredentialAttestation{PublicKeyAlgorithm: -7}}, true, []byte("handle-e"))
 	expected := CredentialsWebAuthn{a, b, c, d, e}
 
 	actual := expected.PasswordlessOnly(nil)
@@ -212,21 +219,21 @@ func TestCredentialFromWebAuthnRecordsAlgorithm(t *testing.T) {
 	// generic display name instead of blank.
 	cred := CredentialFromWebAuthn(&webauthn.Credential{
 		ID:          []byte("mldsa-cred"),
-		Attestation: webauthn.CredentialAttestation{PublicKeyAlgorithm: -48},
+		Attestation: webauthn.CredentialAttestation{PublicKeyAlgorithm: -50},
 		Authenticator: webauthn.Authenticator{
 			AAGUID: uuid.Must(uuid.FromString("00000000-0000-0000-0000-000000000001")).Bytes(),
 		},
 	}, true, []byte("handle-mldsa"))
-	assert.Equal(t, int64(-48), cred.Algorithm)
+	assert.Equal(t, int64(-50), cred.Algorithm)
 	assert.Equal(t, "Passkey", cred.DisplayName)
 
 	// Algorithm parsed from the COSE public key when attestation metadata
-	// does not carry it: {1: 7 (AKP), 3: -48 (ML-DSA-44), -1: h'01'}.
+	// does not carry it: {1: 7 (AKP), 3: -50 (ML-DSA-87), -1: h'01'}.
 	cred = CredentialFromWebAuthn(&webauthn.Credential{
 		ID:        []byte("mldsa-cred-2"),
-		PublicKey: []byte{0xa3, 0x01, 0x07, 0x03, 0x38, 0x2f, 0x20, 0x41, 0x01},
+		PublicKey: []byte{0xa3, 0x01, 0x07, 0x03, 0x38, 0x31, 0x20, 0x41, 0x01},
 	}, true, []byte("handle-mldsa-2"))
-	assert.Equal(t, int64(-48), cred.Algorithm)
+	assert.Equal(t, int64(-50), cred.Algorithm)
 }
 
 func TestCredentialFromWebAuthnRecordsUserHandle(t *testing.T) {

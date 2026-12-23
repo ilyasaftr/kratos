@@ -96,14 +96,14 @@ func TestManager(t *testing.T) {
 					// By explicitly not setting the identifier, we mimic the behavior of the PATCH endpoint.
 					// This tests a bug we introduced on the PATCH endpoint where the AAL value would not be correct.
 					Identifiers: []string{},
-					Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$2a$08$.cOYmAd.vCpDOoiVJrO5B.hjTLKQQ6cAK40u8uB.FnZDyPvVvQ9Q."}`),
+					Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$FWhvU3QKcLm6ijttVlNZ31UoOxv/YMWBtDb5uFEwojbkqthQflggqAFpsjkULXK3HZ23dLZX+XT3Fdgjjy6jjw=="}`),
 				},
 				identity.CredentialsTypeTOTP: {
 					Type: identity.CredentialsTypeTOTP,
 					// By explicitly not setting the identifier, we mimic the behavior of the PATCH endpoint.
 					// This tests a bug we introduced on the PATCH endpoint where the AAL value would not be correct.
 					Identifiers: []string{},
-					Config:      sqlxx.JSONRawMessage(`{"totp_url":"otpauth://totp/test"}`),
+					Config:      sqlxx.JSONRawMessage(`{"totp_url":"otpauth://totp/test?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&algorithm=SHA512"}`),
 				},
 			}
 			require.NoError(t, reg.IdentityManager().CreateIdentities(t.Context(), []*identity.Identity{original}))
@@ -147,7 +147,7 @@ func TestManager(t *testing.T) {
 					identity.CredentialsTypePassword: {
 						Type:        identity.CredentialsTypePassword,
 						Identifiers: []string{email},
-						Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$2a$08$.cOYmAd.vCpDOoiVJrO5B.hjTLKQQ6cAK40u8uB.FnZDyPvVvQ9Q."}`),
+						Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$FWhvU3QKcLm6ijttVlNZ31UoOxv/YMWBtDb5uFEwojbkqthQflggqAFpsjkULXK3HZ23dLZX+XT3Fdgjjy6jjw=="}`),
 					},
 				}
 				require.NoError(t, reg.IdentityManager().Create(t.Context(), original))
@@ -164,12 +164,12 @@ func TestManager(t *testing.T) {
 					identity.CredentialsTypePassword: {
 						Type:        identity.CredentialsTypePassword,
 						Identifiers: []string{email},
-						Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$2a$08$.cOYmAd.vCpDOoiVJrO5B.hjTLKQQ6cAK40u8uB.FnZDyPvVvQ9Q."}`),
+						Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$FWhvU3QKcLm6ijttVlNZ31UoOxv/YMWBtDb5uFEwojbkqthQflggqAFpsjkULXK3HZ23dLZX+XT3Fdgjjy6jjw=="}`),
 					},
 					identity.CredentialsTypeTOTP: {
 						Type:        identity.CredentialsTypeTOTP,
 						Identifiers: []string{email},
-						Config:      sqlxx.JSONRawMessage(`{"totp_url":"otpauth://totp/test"}`),
+						Config:      sqlxx.JSONRawMessage(`{"totp_url":"otpauth://totp/test?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&algorithm=SHA512"}`),
 					},
 				}
 				require.NoError(t, reg.IdentityManager().Create(t.Context(), original))
@@ -186,7 +186,7 @@ func TestManager(t *testing.T) {
 					identity.CredentialsTypeTOTP: {
 						Type:        identity.CredentialsTypeTOTP,
 						Identifiers: []string{email},
-						Config:      sqlxx.JSONRawMessage(`{"totp_url":"otpauth://totp/test"}`),
+						Config:      sqlxx.JSONRawMessage(`{"totp_url":"otpauth://totp/test?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&algorithm=SHA512"}`),
 					},
 				}
 				require.NoError(t, reg.IdentityManager().Create(t.Context(), original))
@@ -227,7 +227,7 @@ func TestManager(t *testing.T) {
 						identity.CredentialsTypePassword: {
 							Type:        identity.CredentialsTypePassword,
 							Identifiers: []string{email},
-							Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$2a$08$.cOYmAd.vCpDOoiVJrO5B.hjTLKQQ6cAK40u8uB.FnZDyPvVvQ9Q."}`),
+							Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$FWhvU3QKcLm6ijttVlNZ31UoOxv/YMWBtDb5uFEwojbkqthQflggqAFpsjkULXK3HZ23dLZX+XT3Fdgjjy6jjw=="}`),
 						},
 					}
 
@@ -301,7 +301,7 @@ func TestManager(t *testing.T) {
 						identity.CredentialsTypePassword: {
 							Type:        identity.CredentialsTypePassword,
 							Identifiers: []string{email},
-							Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$2a$08$.cOYmAd.vCpDOoiVJrO5B.hjTLKQQ6cAK40u8uB.FnZDyPvVvQ9Q."}`),
+							Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$FWhvU3QKcLm6ijttVlNZ31UoOxv/YMWBtDb5uFEwojbkqthQflggqAFpsjkULXK3HZ23dLZX+XT3Fdgjjy6jjw=="}`),
 						},
 						identity.CredentialsTypeOIDC: {
 							Type: identity.CredentialsTypeOIDC,
@@ -366,7 +366,7 @@ func TestManager(t *testing.T) {
 						identity.CredentialsTypePassword: {
 							Type:        identity.CredentialsTypePassword,
 							Identifiers: []string{email},
-							Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$2a$08$.cOYmAd.vCpDOoiVJrO5B.hjTLKQQ6cAK40u8uB.FnZDyPvVvQ9Q."}`),
+							Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$FWhvU3QKcLm6ijttVlNZ31UoOxv/YMWBtDb5uFEwojbkqthQflggqAFpsjkULXK3HZ23dLZX+XT3Fdgjjy6jjw=="}`),
 						},
 					}
 
@@ -447,7 +447,7 @@ func TestManager(t *testing.T) {
 			original.SetCredentials(identity.CredentialsTypePassword, identity.Credentials{
 				Type:        identity.CredentialsTypePassword,
 				Identifiers: []string{email},
-				Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$2a$08$.cOYmAd.vCpDOoiVJrO5B.hjTLKQQ6cAK40u8uB.FnZDyPvVvQ9Q."}`),
+				Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$FWhvU3QKcLm6ijttVlNZ31UoOxv/YMWBtDb5uFEwojbkqthQflggqAFpsjkULXK3HZ23dLZX+XT3Fdgjjy6jjw=="}`),
 			})
 			require.NoError(t, reg.IdentityManager().Create(t.Context(), original))
 
@@ -474,7 +474,7 @@ func TestManager(t *testing.T) {
 			cred := reloaded.Credentials[identity.CredentialsTypePassword]
 			assert.Equal(t, identity.CredentialsTypePassword, cred.Type)
 			assert.Equal(t, []string{email}, cred.Identifiers)
-			assert.JSONEq(t, `{"hashed_password":"$2a$08$.cOYmAd.vCpDOoiVJrO5B.hjTLKQQ6cAK40u8uB.FnZDyPvVvQ9Q."}`, string(cred.Config))
+			assert.JSONEq(t, `{"hashed_password":"$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$FWhvU3QKcLm6ijttVlNZ31UoOxv/YMWBtDb5uFEwojbkqthQflggqAFpsjkULXK3HZ23dLZX+XT3Fdgjjy6jjw=="}`, string(cred.Config))
 		})
 
 		t.Run("case=should not touch credentials excluded from the update", func(t *testing.T) {
@@ -484,7 +484,7 @@ func TestManager(t *testing.T) {
 			original.SetCredentials(identity.CredentialsTypePassword, identity.Credentials{
 				Type:        identity.CredentialsTypePassword,
 				Identifiers: []string{email},
-				Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$2a$08$.cOYmAd.vCpDOoiVJrO5B.hjTLKQQ6cAK40u8uB.FnZDyPvVvQ9Q."}`),
+				Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$FWhvU3QKcLm6ijttVlNZ31UoOxv/YMWBtDb5uFEwojbkqthQflggqAFpsjkULXK3HZ23dLZX+XT3Fdgjjy6jjw=="}`),
 			})
 			require.NoError(t, reg.IdentityManager().Create(t.Context(), original))
 
@@ -526,7 +526,7 @@ func TestManager(t *testing.T) {
 				identity.CredentialsTypePassword: {
 					Type:        identity.CredentialsTypePassword,
 					Identifiers: []string{email},
-					Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$2a$08$.cOYmAd.vCpDOoiVJrO5B.hjTLKQQ6cAK40u8uB.FnZDyPvVvQ9Q."}`),
+					Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$FWhvU3QKcLm6ijttVlNZ31UoOxv/YMWBtDb5uFEwojbkqthQflggqAFpsjkULXK3HZ23dLZX+XT3Fdgjjy6jjw=="}`),
 				},
 			}
 			require.NoError(t, reg.IdentityManager().Update(t.Context(), original, identity.ManagerAllowWriteProtectedTraits))
@@ -541,7 +541,7 @@ func TestManager(t *testing.T) {
 				identity.CredentialsTypePassword: {
 					Type:        identity.CredentialsTypePassword,
 					Identifiers: []string{email},
-					Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$2a$08$.cOYmAd.vCpDOoiVJrO5B.hjTLKQQ6cAK40u8uB.FnZDyPvVvQ9Q."}`),
+					Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$FWhvU3QKcLm6ijttVlNZ31UoOxv/YMWBtDb5uFEwojbkqthQflggqAFpsjkULXK3HZ23dLZX+XT3Fdgjjy6jjw=="}`),
 				},
 			}
 			require.NoError(t, reg.IdentityManager().Create(t.Context(), original))
@@ -551,7 +551,7 @@ func TestManager(t *testing.T) {
 			original.Credentials[identity.CredentialsTypeTOTP] = identity.Credentials{
 				Type:        identity.CredentialsTypeTOTP,
 				Identifiers: []string{email},
-				Config:      sqlxx.JSONRawMessage(`{"totp_url":"otpauth://totp/test"}`),
+				Config:      sqlxx.JSONRawMessage(`{"totp_url":"otpauth://totp/test?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&algorithm=SHA512"}`),
 			}
 			require.NoError(t, reg.IdentityManager().Update(t.Context(), original, identity.ManagerAllowWriteProtectedTraits))
 			assert.EqualValues(t, identity.AuthenticatorAssuranceLevel2, original.InternalAvailableAAL.String)
@@ -566,7 +566,7 @@ func TestManager(t *testing.T) {
 				identity.CredentialsTypeTOTP: {
 					Type:        identity.CredentialsTypeTOTP,
 					Identifiers: []string{email},
-					Config:      sqlxx.JSONRawMessage(`{"totp_url":"otpauth://totp/test"}`),
+					Config:      sqlxx.JSONRawMessage(`{"totp_url":"otpauth://totp/test?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&algorithm=SHA512"}`),
 				},
 			}
 			require.NoError(t, reg.IdentityManager().Update(t.Context(), original, identity.ManagerAllowWriteProtectedTraits))
@@ -682,7 +682,7 @@ func TestManager(t *testing.T) {
 		id.Credentials[identity.CredentialsTypePassword] = identity.Credentials{
 			Type:        identity.CredentialsTypePassword,
 			Identifiers: []string{"foo"},
-			Config:      []byte(`{"hashed_password":"$argon2id$v=19$m=32,t=2,p=4$cm94YnRVOW5jZzFzcVE4bQ$MNzk5BtR2vUhrp6qQEjRNw"}`),
+			Config:      []byte(`{"hashed_password":"$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$7hRed4bGU0WkahvmPXpc0emcW3B5qmVf46+JoZ0+6f1Mw8cay3uG/G3ms/Rrnu7gCG6bszo0M8Qp7AUC5SI73g=="}`),
 		}
 
 		count, err = reg.IdentityManager().CountActiveFirstFactorCredentials(t.Context(), id)
@@ -699,7 +699,7 @@ func TestManager(t *testing.T) {
 		id.Credentials[identity.CredentialsTypePassword] = identity.Credentials{
 			Type:        identity.CredentialsTypePassword,
 			Identifiers: []string{"foo"},
-			Config:      []byte(`{"hashed_password":"$argon2id$v=19$m=32,t=2,p=4$cm94YnRVOW5jZzFzcVE4bQ$MNzk5BtR2vUhrp6qQEjRNw"}`),
+			Config:      []byte(`{"hashed_password":"$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$7hRed4bGU0WkahvmPXpc0emcW3B5qmVf46+JoZ0+6f1Mw8cay3uG/G3ms/Rrnu7gCG6bszo0M8Qp7AUC5SI73g=="}`),
 		}
 
 		count, err = reg.IdentityManager().CountActiveMultiFactorCredentials(t.Context(), id)

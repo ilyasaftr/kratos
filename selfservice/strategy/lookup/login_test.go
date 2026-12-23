@@ -225,7 +225,7 @@ func TestCompleteLogin(t *testing.T) {
 
 			var found bool
 			for _, rc := range conf.RecoveryCodes {
-				if rc.Code == usedKey {
+				if rc.CodeHash == identity.HashRecoveryCode(usedKey) {
 					found = true
 					require.False(t, time.Time(rc.UsedAt).IsZero())
 				}
@@ -274,14 +274,14 @@ func TestCompleteLogin(t *testing.T) {
 	// row in identity_credential_identifiers. Both the create and
 	// update entry points are covered.
 	t.Run("case=imported lookup-secret via create identity should succeed at AAL2 login", func(t *testing.T) {
-		id, codes := createIdentityWithImportedLookupViaCreate(t.Context(), t, reg)
+		id, _ := createIdentityWithImportedLookupViaCreate(t.Context(), t, reg)
 
 		actual, err := reg.PrivilegedIdentityPool().GetIdentityConfidential(t.Context(), id.ID)
 		require.NoError(t, err)
 		assert.Equal(t, []string{actual.ID.String()}, actual.Credentials[identity.CredentialsTypeLookup].Identifiers)
 
 		payload := func(v url.Values) {
-			v.Set(node.LookupCodeEnter, codes[0].Code)
+			v.Set(node.LookupCodeEnter, "imported-key-0")
 		}
 
 		startAt := time.Now()
@@ -303,14 +303,14 @@ func TestCompleteLogin(t *testing.T) {
 	})
 
 	t.Run("case=imported lookup-secret via update identity should succeed at AAL2 login", func(t *testing.T) {
-		id, codes := createIdentityWithImportedLookupViaUpdate(t.Context(), t, reg)
+		id, _ := createIdentityWithImportedLookupViaUpdate(t.Context(), t, reg)
 
 		actual, err := reg.PrivilegedIdentityPool().GetIdentityConfidential(t.Context(), id.ID)
 		require.NoError(t, err)
 		assert.Equal(t, []string{actual.ID.String()}, actual.Credentials[identity.CredentialsTypeLookup].Identifiers)
 
 		payload := func(v url.Values) {
-			v.Set(node.LookupCodeEnter, codes[0].Code)
+			v.Set(node.LookupCodeEnter, "imported-key-0")
 		}
 
 		startAt := time.Now()

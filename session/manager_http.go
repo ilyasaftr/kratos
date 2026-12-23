@@ -195,6 +195,25 @@ func (s *ManagerHTTP) IssueCookie(ctx context.Context, w http.ResponseWriter, r 
 		}
 	}
 
+	if session.Token == "" {
+		// The session was loaded from storage, where only the token hash
+		// exists. Reuse the presented token when it belongs to this
+		// session; otherwise rotate so the cookie carries a live token.
+		if presented := s.extractToken(r.WithContext(ctx)); presented != "" && HashToken(presented) == session.TokenHash {
+			session.Token = presented
+		} else if session.TokenHash == "" {
+			// Not persisted yet; the upsert that follows stores the hash.
+			session.Token = x.OrySessionToken + randx.MustString(32, randx.AlphaNum)
+			session.TokenHash = HashToken(session.Token)
+		} else {
+			rotated, err := s.r.SessionPersister().RotateSessionToken(ctx, session.ID)
+			if err != nil {
+				return errors.WithStack(err)
+			}
+			session.Token = rotated
+			session.TokenHash = HashToken(rotated)
+		}
+	}
 	cookie.Values["session_token"] = session.Token
 	cookie.Values["expires_at"] = session.ExpiresAt.UTC().Format(time.RFC3339Nano)
 	cookie.Values["nonce"] = randx.MustString(8, randx.Alpha) // Guarantee new kratos session identifier

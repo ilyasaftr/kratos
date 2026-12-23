@@ -84,7 +84,7 @@ func createIdentityAndReturnIdentifier(ctx context.Context, t *testing.T, reg dr
 		},
 	}
 	if conf == nil {
-		conf = []byte(`{"credentials":[{"id":"Zm9vZm9v","display_name":"foo","user_handle":"Zm9vLWhhbmRsZQ=="},{"id":"YmFyYmFy","display_name":"bar","user_handle":"YmFyLWhhbmRsZQ=="}]}`)
+		conf = []byte(`{"credentials":[{"id":"Zm9vZm9v","algorithm":-7,"display_name":"foo","user_handle":"Zm9vLWhhbmRsZQ=="},{"id":"YmFyYmFy","algorithm":-7,"display_name":"bar","user_handle":"YmFyLWhhbmRsZQ=="}]}`)
 	}
 	require.NoError(t, reg.PrivilegedIdentityPool().CreateIdentity(ctx, i))
 	i.Credentials = map[identity.CredentialsType]identity.Credentials{
@@ -520,7 +520,7 @@ func TestCompleteSettings(t *testing.T) {
 		run := func(t *testing.T, spa bool) {
 			id := createIdentity(t.Context(), t, reg)
 			id.DeleteCredentialsType(identity.CredentialsTypePassword)
-			conf := sqlxx.JSONRawMessage(`{"credentials":[{"id":"Zm9vZm9v","display_name":"foo","is_passwordless":true,"user_handle":"Zm9vLWhhbmRsZQ=="}]}`)
+			conf := sqlxx.JSONRawMessage(`{"credentials":[{"id":"Zm9vZm9v","algorithm":-7,"display_name":"foo","is_passwordless":true,"user_handle":"Zm9vLWhhbmRsZQ=="}]}`)
 			id.UpsertCredentialsConfig(identity.CredentialsTypeWebAuthn, conf, 0)
 			require.NoError(t, reg.IdentityManager().Update(t.Context(), id, identity.ManagerAllowWriteProtectedTraits))
 
@@ -562,7 +562,7 @@ func TestCompleteSettings(t *testing.T) {
 		run := func(t *testing.T, spa bool) {
 			id := createIdentity(t.Context(), t, reg)
 			id.DeleteCredentialsType(identity.CredentialsTypePassword)
-			id.UpsertCredentialsConfig(identity.CredentialsTypeWebAuthn, sqlxx.JSONRawMessage(`{"credentials":[{"id":"Zm9vZm9v","display_name":"foo","is_passwordless":false,"user_handle":"Zm9vLWhhbmRsZQ=="}]}`), 0)
+			id.UpsertCredentialsConfig(identity.CredentialsTypeWebAuthn, sqlxx.JSONRawMessage(`{"credentials":[{"id":"Zm9vZm9v","algorithm":-7,"display_name":"foo","is_passwordless":false,"user_handle":"Zm9vLWhhbmRsZQ=="}]}`), 0)
 			require.NoError(t, reg.IdentityManager().Update(t.Context(), id, identity.ManagerAllowWriteProtectedTraits))
 
 			body, res := doBrowserFlow(t, spa, func(v url.Values) {

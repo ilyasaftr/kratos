@@ -13,12 +13,9 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/gofrs/uuid"
-	"github.com/golang-jwt/jwt/v5"
-	"github.com/lestrrat-go/jwx/v2/jwk"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/ory/herodot"
 	"github.com/ory/kratos/driver/config"
 	"github.com/ory/kratos/identity"
 	"github.com/ory/kratos/pkg"
@@ -26,40 +23,10 @@ import (
 	"github.com/ory/kratos/session"
 	"github.com/ory/x/configx"
 	"github.com/ory/x/contextx"
-	"github.com/ory/x/snapshotx"
 )
 
-//go:embed stub/jwk.es256.json
-var es256Key []byte
-
-//go:embed stub/jwk.es512.json
-var es512Key []byte
-
-//go:embed stub/jwk.mldsa44.json
-var mldsa44Key []byte
-
-func validateTokenized(t *testing.T, raw string, key []byte) *jwt.Token {
-	token, err := jwt.Parse(
-		raw,
-		func(token *jwt.Token) (target interface{}, _ error) {
-			set, err := jwk.Parse(key)
-			if err != nil {
-				return nil, err
-			}
-			key, _ := set.Key(0)
-			if pk, err := key.PublicKey(); err != nil {
-				return nil, err
-			} else if err := pk.Raw(&target); err != nil {
-				return nil, err
-			}
-			return target, nil
-		},
-		// We use a fixed time function for snapshot testing, and thus can not validate claims.
-		jwt.WithoutClaimsValidation(),
-	)
-	require.NoError(t, err)
-	return token
-}
+//go:embed stub/jwk.mldsa87.json
+var mldsa87Key []byte
 
 func setTokenizeConfig(ctx context.Context, templateID, keyFile, mapper string) context.Context {
 	return contextx.WithConfigValue(ctx, config.ViperKeySessionTokenizerTemplates+"."+templateID, &config.SessionTokenizeFormat{
@@ -108,93 +75,65 @@ func TestTokenizer(t *testing.T) {
 	require.NoError(t, err)
 	s2.ID = uuid.FromStringOrNil("44de370d-c8ae-4e2c-b943-5e9d9cc385da")
 
-	t.Run("case=es256-without-jsonnet", func(t *testing.T) {
-		tid := "es256-no-template"
-		ctx := setTokenizeConfig(t.Context(), tid, "jwk.es256.json", "")
-
-		require.NoError(t, tkn.TokenizeSession(ctx, tid, s))
-		token := validateTokenized(t, s.Tokenized, es256Key)
-
-		resultClaims := token.Claims.(jwt.MapClaims)
-		assert.Equal(t, i.ID.String(), resultClaims["sub"])
-		assert.Equal(t, s.ID.String(), resultClaims["sid"])
-		assert.NotEmpty(t, resultClaims["jti"])
-		assert.EqualValues(t, resultClaims["exp"], nowDate.Add(time.Minute).Unix())
-
-		snapshotx.SnapshotT(t, token.Claims, snapshotx.ExceptPaths("jti"))
-	})
-
-	t.Run("case=es512-without-jsonnet", func(t *testing.T) {
-		tid := "es512-no-template"
-		ctx := setTokenizeConfig(t.Context(), tid, "jwk.es512.json", "")
-
-		require.NoError(t, tkn.TokenizeSession(ctx, tid, s))
-		token := validateTokenized(t, s.Tokenized, es512Key)
-
-		snapshotx.SnapshotT(t, token.Claims, snapshotx.ExceptPaths("jti"))
-	})
-
-	t.Run("case=rs512-with-jsonnet", func(t *testing.T) {
-		tid := "rs512-template"
-		ctx := setTokenizeConfigWitSubjectSource(t.Context(), tid, "jwk.es512.json", "file://stub/rs512-template.jsonnet", "id")
-
-		require.NoError(t, tkn.TokenizeSession(ctx, tid, s))
-		token := validateTokenized(t, s.Tokenized, es512Key)
-
-		snapshotx.SnapshotT(t, token.Claims, snapshotx.ExceptPaths("jti"))
-	})
-
-	t.Run("case=rs512-with-external_id-in-sub", func(t *testing.T) {
-		tid := "rs512-template"
-		ctx := setTokenizeConfigWitSubjectSource(t.Context(), tid, "jwk.es512.json", "file://stub/rs512-template.jsonnet", "external_id")
-
-		require.NoError(t, tkn.TokenizeSession(ctx, tid, s))
-		token := validateTokenized(t, s.Tokenized, es512Key)
-
-		snapshotx.SnapshotT(t, token.Claims, snapshotx.ExceptPaths("jti"))
-	})
-
-	t.Run("case=rs512-with-empty-external_id-in-sub", func(t *testing.T) {
-		tid := "rs512-template"
-		ctx := setTokenizeConfigWitSubjectSource(t.Context(), tid, "jwk.es512.json", "file://stub/rs512-template.jsonnet", "external_id")
-
-		// This should fail because the identity does not have an external ID set.
-		require.Error(t, tkn.TokenizeSession(ctx, tid, s2))
-	})
-
-	// Post-quantum session JWTs: an AKP ML-DSA-44 key in the
-	// template's jwks_url signs the tokenized session, mirroring
-	// Ory Enterprise v26.4.30. No other configuration changes.
-	t.Run("case=mldsa44-without-jsonnet", func(t *testing.T) {
-		tid := "mldsa44-no-template"
-		ctx := setTokenizeConfig(t.Context(), tid, "jwk.mldsa44.json", "")
-
-		require.NoError(t, tkn.TokenizeSession(ctx, tid, s))
-
+	verifyMLDSA87 := func(t *testing.T) map[string]any {
+		t.Helper()
 		var set jose.JSONWebKeySet
-		require.NoError(t, json.Unmarshal(mldsa44Key, &set))
-		parsed, err := jose.ParseSigned(s.Tokenized, []jose.SignatureAlgorithm{jose.MLDSA44})
+		require.NoError(t, json.Unmarshal(mldsa87Key, &set))
+		parsed, err := jose.ParseSigned(s.Tokenized, []jose.SignatureAlgorithm{jose.MLDSA87})
 		require.NoError(t, err)
 		require.Len(t, parsed.Signatures, 1)
-		assert.Equal(t, "ML-DSA-44", parsed.Signatures[0].Header.Algorithm)
-		assert.Equal(t, "mldsa44-tokenizer-test", parsed.Signatures[0].Header.KeyID)
-
+		assert.Equal(t, "ML-DSA-87", parsed.Signatures[0].Header.Algorithm)
+		assert.Equal(t, "mldsa87-tokenizer-test", parsed.Signatures[0].Header.KeyID)
 		payload, err := parsed.Verify(set.Keys[0].Public())
 		require.NoError(t, err)
 		var claims map[string]any
 		require.NoError(t, json.Unmarshal(payload, &claims))
+		return claims
+	}
+
+	t.Run("case=mldsa87-without-jsonnet", func(t *testing.T) {
+		tid := "mldsa87-no-template"
+		ctx := setTokenizeConfig(t.Context(), tid, "jwk.mldsa87.json", "")
+		require.NoError(t, tkn.TokenizeSession(ctx, tid, s))
+		claims := verifyMLDSA87(t)
 		assert.Equal(t, i.ID.String(), claims["sub"])
 		assert.Equal(t, s.ID.String(), claims["sid"])
 		assert.NotEmpty(t, claims["jti"])
 		assert.EqualValues(t, nowDate.Add(time.Minute).Unix(), claims["exp"])
-		// ML-DSA-44 signature segment alone is ~3.2 KiB base64url.
-		assert.Greater(t, len(s.Tokenized), 3000)
+		// ML-DSA-87 signature segment alone is ~6.2 KiB base64url.
+		assert.Greater(t, len(s.Tokenized), 6000)
 	})
 
-	t.Run("case=rs512-with-broken-keyfile", func(t *testing.T) {
-		tid := "rs512-template"
-		ctx := setTokenizeConfig(t.Context(), tid, "jwk.es512.broken.json", "file://stub/rs512-template.jsonnet")
-		err := tkn.TokenizeSession(ctx, tid, s)
-		require.ErrorIs(t, err, herodot.ErrBadRequest())
+	t.Run("case=mldsa87-with-jsonnet", func(t *testing.T) {
+		tid := "mldsa87-template"
+		ctx := setTokenizeConfigWitSubjectSource(t.Context(), tid, "jwk.mldsa87.json", "file://stub/rs512-template.jsonnet", "id")
+		require.NoError(t, tkn.TokenizeSession(ctx, tid, s))
+		claims := verifyMLDSA87(t)
+		assert.Equal(t, i.ID.String(), claims["sub"])
 	})
+
+	t.Run("case=mldsa87-with-external_id-in-sub", func(t *testing.T) {
+		tid := "mldsa87-template"
+		ctx := setTokenizeConfigWitSubjectSource(t.Context(), tid, "jwk.mldsa87.json", "file://stub/rs512-template.jsonnet", "external_id")
+		require.NoError(t, tkn.TokenizeSession(ctx, tid, s))
+		claims := verifyMLDSA87(t)
+		assert.Equal(t, "external-id", claims["sub"])
+	})
+
+	t.Run("case=mldsa87-with-empty-external_id-in-sub", func(t *testing.T) {
+		tid := "mldsa87-template"
+		ctx := setTokenizeConfigWitSubjectSource(t.Context(), tid, "jwk.mldsa87.json", "file://stub/rs512-template.jsonnet", "external_id")
+		require.Error(t, tkn.TokenizeSession(ctx, tid, s2))
+	})
+
+	// Classical and middle-tier signing keys are rejected fail-closed.
+	// (Rejection fixtures only.)
+	for _, keyFile := range []string{"jwk.es256.json", "jwk.es512.json", "jwk.rs512.json", "jwk.mldsa44.json", "jwk.es512.broken.json"} {
+		t.Run("case=rejected-key-"+keyFile, func(t *testing.T) {
+			tid := "rejected-template"
+			ctx := setTokenizeConfig(t.Context(), tid, keyFile, "")
+			err := tkn.TokenizeSession(ctx, tid, s)
+			require.Error(t, err)
+		})
+	}
 }

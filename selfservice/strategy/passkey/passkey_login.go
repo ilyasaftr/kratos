@@ -276,7 +276,7 @@ func (s *Strategy) loginAuthenticate(ctx context.Context, r *http.Request, f *lo
 			break
 		}
 	}
-	if stored == nil || stored.ValidateUserHandle() != nil ||
+	if stored == nil || stored.ValidateUserHandle() != nil || !stored.IsAllowedAlgorithm() ||
 		subtle.ConstantTimeCompare(assertionHandle, stored.UserHandle) != 1 {
 		return nil, s.handleLoginError(r, f, x.WrapWithIdentityIDError(errors.WithStack(schema.NewWebAuthnVerifierWrongError("#/")), i.ID))
 	}

@@ -11,7 +11,6 @@ const (
 )
 
 const (
-	LookupReveal     = "lookup_secret_reveal"
 	LookupRegenerate = "lookup_secret_regenerate"
 	LookupDisable    = "lookup_secret_disable"
 	LookupCodes      = "lookup_secret_codes"

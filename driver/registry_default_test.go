@@ -5,7 +5,6 @@ package driver_test
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -979,25 +978,17 @@ func TestGetActiveVerificationStrategy(t *testing.T) {
 	})
 }
 
-func TestDriverDefault_ExtraHashers(t *testing.T) {
+func TestDriverDefault_HasherIsPbkdf2Sha512(t *testing.T) {
 	t.Parallel()
-	// The OSS config schema only allows argon2 and bcrypt. The context
-	// override simulates a downstream distribution whose patched schema
-	// permits the extra algorithm.
-	ctx := contextx.WithConfigValue(t.Context(), config.ViperKeyHasherAlgorithm, "pbkdf2")
+	ctx := t.Context()
 	_, reg := pkg.NewFastRegistryWithMocks(t)
-	reg.WithHashers(map[string]driver.NewHasherFn{
-		"pbkdf2": func(_ driver.Registry) hash.Hasher {
-			return &hash.Pbkdf2{Algorithm: "sha256", Iterations: 100_000, SaltLength: 16, KeyLength: 32}
-		},
-	})
 
 	h := reg.Hasher(ctx)
 	require.IsType(t, &hash.Pbkdf2{}, h)
 
 	generated, err := h.Generate(ctx, []byte("password"))
 	require.NoError(t, err)
-	assert.True(t, hash.IsPbkdf2Sha256Hash(generated), "%s", generated)
+	assert.True(t, hash.IsPbkdf2Hash(generated), "%s", generated)
 	require.NoError(t, hash.Compare(ctx, []byte("password"), generated))
 }
 
@@ -1019,83 +1010,68 @@ func TestContinuityCookieManager(t *testing.T) {
 		return cookies[0]
 	}
 
-	t.Run("case=encrypts the continuity cookie", func(t *testing.T) {
+	readCookie := func(t *testing.T, store sessions.Store, cookie *http.Cookie) (*sessions.Session, error) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, "https://www.ory.sh/", nil)
+		r.AddCookie(cookie)
+		return store.New(r, continuity.CookieName)
+	}
+
+	t.Run("case=encrypts the continuity cookie with AES-256-GCM", func(t *testing.T) {
 		t.Parallel()
 		_, reg := pkg.NewVeryFastRegistryWithoutDB(t)
-		secret := randx.MustString(32, randx.AlphaNum)
+		secret := randx.MustString(64, randx.AlphaNum)
 		ctx := contextx.WithConfigValue(t.Context(), config.ViperKeySecretsCookie, []string{secret})
 
 		cookie := writeCookie(t, reg.ContinuityCookieManager(ctx))
+		assert.NotContains(t, cookie.Value, sensitiveValue)
 
-		// A codec that only knows the signing key must not be able to decode the
-		// cookie. If it can, the cookie is signed but not encrypted.
-		values := map[any]any{}
-		signatureOnly := securecookie.New([]byte(secret), nil)
-		require.Errorf(t, signatureOnly.Decode(continuity.CookieName, cookie.Value, &values),
-			"the continuity cookie must be encrypted, but decoding it without the encryption key succeeded: %+v", values)
+		sess, err := readCookie(t, reg.ContinuityCookieManager(ctx), cookie)
+		require.NoError(t, err)
+		assert.Equal(t, sensitiveValue, sess.Values["value"])
 
-		// The cookie must decode with the same key pairing CookieManager uses:
-		// hash key = secret, block key = SHA-256(secret).
-		blockKey := sha256.Sum256([]byte(secret))
-		withEncryption := securecookie.New([]byte(secret), blockKey[:])
-		require.NoError(t, withEncryption.Decode(continuity.CookieName, cookie.Value, &values))
-		assert.Equal(t, sensitiveValue, values["value"])
+		// A store with a different secret must not decode the cookie.
+		otherCtx := contextx.WithConfigValue(t.Context(), config.ViperKeySecretsCookie, []string{randx.MustString(64, randx.AlphaNum)})
+		sess, err = readCookie(t, reg.ContinuityCookieManager(otherCtx), cookie)
+		require.Error(t, err)
+		assert.NotEqual(t, sensitiveValue, sess.Values["value"])
+
+		// Tampering must fail authentication.
+		tampered := *cookie
+		tampered.Value = cookie.Value[:len(cookie.Value)-2] + "AA"
+		_, err = readCookie(t, reg.ContinuityCookieManager(ctx), &tampered)
+		require.Error(t, err)
 	})
 
 	t.Run("case=decodes cookies issued before secret rotation", func(t *testing.T) {
 		t.Parallel()
 		_, reg := pkg.NewVeryFastRegistryWithoutDB(t)
-		oldSecret := randx.MustString(32, randx.AlphaNum)
-		newSecret := randx.MustString(32, randx.AlphaNum)
+		oldSecret := randx.MustString(64, randx.AlphaNum)
+		newSecret := randx.MustString(64, randx.AlphaNum)
 
 		oldCtx := contextx.WithConfigValue(t.Context(), config.ViperKeySecretsCookie, []string{oldSecret})
 		cookie := writeCookie(t, reg.ContinuityCookieManager(oldCtx))
 
 		rotatedCtx := contextx.WithConfigValue(t.Context(), config.ViperKeySecretsCookie, []string{newSecret, oldSecret})
-		r := httptest.NewRequest(http.MethodGet, "https://www.ory.sh/", nil)
-		r.AddCookie(cookie)
-		sess, err := reg.ContinuityCookieManager(rotatedCtx).New(r, continuity.CookieName)
+		sess, err := readCookie(t, reg.ContinuityCookieManager(rotatedCtx), cookie)
 		require.NoError(t, err)
 		assert.Equal(t, sensitiveValue, sess.Values["value"])
 	})
 
-	// Cookies issued before the key pairing fix used the raw secrets as
-	// (hashKey, blockKey) pairs. They must remain readable during rollout.
-	t.Run("case=decodes legacy cookie signed with a single secret", func(t *testing.T) {
+	// Legacy gorilla securecookie values (AES-CTR + HMAC-SHA-256) are not
+	// readable anymore; affected cookies simply restart their flow.
+	t.Run("case=rejects legacy securecookie value", func(t *testing.T) {
 		t.Parallel()
 		_, reg := pkg.NewVeryFastRegistryWithoutDB(t)
-		secret := randx.MustString(32, randx.AlphaNum)
+		secret := randx.MustString(64, randx.AlphaNum)
 		ctx := contextx.WithConfigValue(t.Context(), config.ViperKeySecretsCookie, []string{secret})
 
-		// The legacy store had a single signed-but-unencrypted codec.
 		legacy := securecookie.New([]byte(secret), nil)
 		encoded, err := legacy.Encode(continuity.CookieName, map[any]any{"value": sensitiveValue})
 		require.NoError(t, err)
 
-		r := httptest.NewRequest(http.MethodGet, "https://www.ory.sh/", nil)
-		r.AddCookie(&http.Cookie{Name: continuity.CookieName, Value: encoded})
-		sess, err := reg.ContinuityCookieManager(ctx).New(r, continuity.CookieName)
-		require.NoError(t, err)
-		assert.Equal(t, sensitiveValue, sess.Values["value"])
-	})
-
-	t.Run("case=decodes legacy cookie encrypted with the second secret", func(t *testing.T) {
-		t.Parallel()
-		_, reg := pkg.NewVeryFastRegistryWithoutDB(t)
-		firstSecret := randx.MustString(32, randx.AlphaNum)
-		secondSecret := randx.MustString(32, randx.AlphaNum)
-		ctx := contextx.WithConfigValue(t.Context(), config.ViperKeySecretsCookie, []string{firstSecret, secondSecret})
-
-		// The legacy store treated the second secret as the AES block key of
-		// the first codec.
-		legacy := securecookie.New([]byte(firstSecret), []byte(secondSecret))
-		encoded, err := legacy.Encode(continuity.CookieName, map[any]any{"value": sensitiveValue})
-		require.NoError(t, err)
-
-		r := httptest.NewRequest(http.MethodGet, "https://www.ory.sh/", nil)
-		r.AddCookie(&http.Cookie{Name: continuity.CookieName, Value: encoded})
-		sess, err := reg.ContinuityCookieManager(ctx).New(r, continuity.CookieName)
-		require.NoError(t, err)
-		assert.Equal(t, sensitiveValue, sess.Values["value"])
+		sess, err := readCookie(t, reg.ContinuityCookieManager(ctx), &http.Cookie{Name: continuity.CookieName, Value: encoded})
+		require.Error(t, err)
+		assert.NotEqual(t, sensitiveValue, sess.Values["value"])
 	})
 }

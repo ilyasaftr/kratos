@@ -508,7 +508,7 @@ func TestCompleteSettings(t *testing.T) {
 		run := func(t *testing.T, flowType string) {
 			id := fix.createIdentity(t)
 			id.DeleteCredentialsType(identity.CredentialsTypePassword)
-			conf := sqlxx.JSONRawMessage(`{"credentials":[{"id":"Zm9vZm9v","display_name":"foo","is_passwordless":true,"user_handle":"Zm9vLWhhbmRsZQ=="}]}`)
+			conf := sqlxx.JSONRawMessage(`{"credentials":[{"id":"Zm9vZm9v","algorithm":-7,"display_name":"foo","is_passwordless":true,"user_handle":"Zm9vLWhhbmRsZQ=="}]}`)
 			id.UpsertCredentialsConfig(identity.CredentialsTypePasskey, conf, 0)
 			require.NoError(t, fix.reg.IdentityManager().Update(t.Context(), id, identity.ManagerAllowWriteProtectedTraits))
 

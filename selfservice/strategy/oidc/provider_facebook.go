@@ -47,6 +47,8 @@ func (g *ProviderFacebook) generateAppSecretProof(token *oauth2.Token) string {
 	secret := g.config.ClientSecret
 	data := token.AccessToken
 
+	// Facebook's appsecret_proof is HMAC-SHA-256 by their protocol:
+	// named exception 4 (third-party-bound verification).
 	h := hmac.New(sha256.New, []byte(secret))
 	h.Write([]byte(data))
 	return hex.EncodeToString(h.Sum(nil))

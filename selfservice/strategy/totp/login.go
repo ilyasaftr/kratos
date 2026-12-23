@@ -9,7 +9,6 @@ import (
 
 	"github.com/pkg/errors"
 	"github.com/pquerna/otp"
-	"github.com/pquerna/otp/totp"
 	"go.opentelemetry.io/otel/attribute"
 
 	"github.com/ory/herodot"
@@ -132,7 +131,7 @@ func (s *Strategy) Login(_ http.ResponseWriter, r *http.Request, f *login.Flow, 
 		return nil, s.handleLoginError(r, f, x.WrapWithIdentityIDError(errors.WithStack(err), i.ID))
 	}
 
-	if !totp.Validate(p.TOTPCode, key.Secret()) {
+	if !ValidateCode(p.TOTPCode, key) {
 		return nil, s.handleLoginError(r, f, x.WrapWithIdentityIDError(errors.WithStack(schema.NewTOTPVerifierWrongError("#/")), i.ID))
 	}
 

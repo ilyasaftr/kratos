@@ -181,7 +181,7 @@ type Credentials struct {
 	// Identifiers represent a list of unique identifiers this credential type matches.
 	Identifiers []string `json:"identifiers" db:"-"`
 
-	// Config contains the concrete credential payload. This might contain the bcrypt-hashed password, the email
+	// Config contains the concrete credential payload. This might contain the PBKDF2-HMAC-SHA-512-hashed password, the email
 	// for passwordless authentication or access_token and refresh tokens from OpenID Connect flows.
 	Config sqlxx.JSONRawMessage `json:"config,omitempty" db:"config"`
 

@@ -22,8 +22,8 @@ func TestGenerateState(t *testing.T) {
 	_, reg := pkg.NewFastRegistryWithMocks(t)
 	strat := oidc.NewStrategy(reg)
 	ciph := reg.Cipher(t.Context())
-	_, ok := ciph.(*cipher.Noop)
-	require.False(t, ok)
+	_, ok := ciph.(*cipher.AES)
+	require.True(t, ok)
 
 	flow := &registration.Flow{
 		ID: x.NewUUID(),

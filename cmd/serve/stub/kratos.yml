@@ -66,12 +66,7 @@ secrets:
     - secret-thirty-two-character-long
 
 hashers:
-  argon2:
-    parallelism: 1
-    memory: 128MB
-    iterations: 2
-    salt_length: 16
-    key_length: 16
+  algorithm: pbkdf2
 
 identity:
   schemas:

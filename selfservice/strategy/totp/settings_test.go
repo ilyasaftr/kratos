@@ -323,7 +323,7 @@ func TestCompleteSettings(t *testing.T) {
 			key := gjson.GetBytes(nodes, "#(attributes.id==totp_secret_key).attributes.text.context.secret").String()
 			require.NotEmpty(t, key, nodes)
 
-			code, err := stdtotp.GenerateCode(key, time.Now())
+			code, err := stdtotp.GenerateCodeCustom(key, time.Now(), stdtotp.ValidateOpts{Period: 30, Skew: 1, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA512})
 			require.NoError(t, err)
 			values.Set("method", "totp")
 			values.Set(node.TOTPCode, code)
@@ -407,7 +407,7 @@ func TestCompleteSettings(t *testing.T) {
 			require.NoError(t, err)
 			key := gjson.GetBytes(nodes, "#(attributes.id==totp_secret_key).attributes.text.context.secret").String()
 			require.NotEmpty(t, key, "%s", nodes)
-			code, err := stdtotp.GenerateCode(key, time.Now())
+			code, err := stdtotp.GenerateCodeCustom(key, time.Now(), stdtotp.ValidateOpts{Period: 30, Skew: 1, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA512})
 			require.NoError(t, err)
 			values.Set("method", "totp")
 			values.Set(node.TOTPCode, code)

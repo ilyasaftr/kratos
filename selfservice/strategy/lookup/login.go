@@ -4,6 +4,7 @@
 package lookup
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"net/http"
 	"time"
@@ -125,8 +126,9 @@ func (s *Strategy) Login(_ http.ResponseWriter, r *http.Request, f *login.Flow, 
 	}
 
 	var found bool
+	presented := identity.HashRecoveryCode(p.Code)
 	for k, rc := range o.RecoveryCodes {
-		if rc.Code == p.Code {
+		if subtle.ConstantTimeCompare([]byte(rc.CodeHash), []byte(presented)) == 1 {
 			if time.Time(rc.UsedAt).IsZero() {
 				o.RecoveryCodes[k].UsedAt = sqlxx.NullTime(time.Now().UTC().Round(time.Second))
 				found = true

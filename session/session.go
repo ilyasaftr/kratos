@@ -115,10 +115,12 @@ type Session struct {
 	// When this session was issued at. Usually equal or close to `authenticated_at`.
 	IssuedAt time.Time `json:"issued_at" db:"issued_at" faker:"time_type"`
 
-	// The Logout Token
-	//
-	// Use this token to log out a user.
-	LogoutToken string `json:"-" db:"logout_token"`
+	// LogoutToken is the plaintext logout token. It is transient: only
+	// LogoutTokenHash (SHA-512) is persisted.
+	LogoutToken string `json:"-" db:"-"`
+
+	// LogoutTokenHash is the SHA-512 hex digest of the logout token.
+	LogoutTokenHash string `json:"-" db:"logout_token" faker:"-"`
 
 	// The Session Identity
 	//
@@ -145,11 +147,15 @@ type Session struct {
 	// It is only set when the `tokenize_as` query parameter was set to a valid tokenize template during calls to `/session/whoami`.
 	Tokenized string `json:"tokenized,omitempty" faker:"-" db:"-"`
 
-	// The Session Token
-	//
-	// The token of this session.
-	Token string    `json:"-" db:"token"`
-	NID   uuid.UUID `json:"-"  faker:"-" db:"nid"`
+	// Token is the plaintext session token, set only when the session is
+	// issued (or rotated). It is transient: only TokenHash (SHA-512) is
+	// persisted, so a database leak does not leak usable session tokens.
+	Token string `json:"-" db:"-"`
+
+	// TokenHash is the SHA-512 hex digest of the session token.
+	TokenHash string `json:"-" db:"token" faker:"-"`
+
+	NID uuid.UUID `json:"-"  faker:"-" db:"nid"`
 }
 
 func (s Session) PageToken() keysetpagination.PageToken {

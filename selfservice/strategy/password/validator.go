@@ -6,7 +6,7 @@ package password
 import (
 	"bufio"
 	"context"
-	"crypto/sha1" //#nosec G505 -- sha1 is used for k-anonymity
+	"crypto/sha1" //#nosec G505 -- HaveIBeenPwned k-anonymity protocol requires SHA-1 prefixes: named exception 4 (third-party-bound)
 	"fmt"
 	"net/http"
 	"strconv"

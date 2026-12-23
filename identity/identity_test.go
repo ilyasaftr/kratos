@@ -346,14 +346,24 @@ func TestVerifiableAddresses(t *testing.T) {
 
 type cipherProvider struct{}
 
+type cipherSecrets struct{}
+
+func (cipherSecrets) SecretsCipher(context.Context) [][32]byte {
+	var key [32]byte
+	copy(key[:], "01234567890123456789012345678901")
+	return [][32]byte{key}
+}
+
 func (c *cipherProvider) Cipher(context.Context) cipher.Cipher {
-	return cipher.NewNoop()
+	return cipher.NewCryptAES(cipherSecrets{})
 }
 
 func TestWithDeclassifiedCredentials(t *testing.T) {
 	t.Parallel()
 
 	i := NewIdentity(config.DefaultIdentityTraitsSchemaID)
+	encryptedIDToken, err := (&cipherProvider{}).Cipher(t.Context()).Encrypt(t.Context(), []byte("foo"))
+	require.NoError(t, err)
 	credentials := map[CredentialsType]Credentials{
 		CredentialsTypePassword: {
 			Identifiers: []string{"zab", "bar"},
@@ -363,9 +373,7 @@ func TestWithDeclassifiedCredentials(t *testing.T) {
 		CredentialsTypeOIDC: {
 			Type:        CredentialsTypeOIDC,
 			Identifiers: []string{"bar", "baz"},
-			// hint:
-			//	echo '666f6f' | xxd -r -p
-			Config: sqlxx.JSONRawMessage(`{"providers": [{"subject":"bar","provider":"oidc1","initial_id_token":"666f6f"}]}`),
+			Config:      sqlxx.JSONRawMessage(fmt.Sprintf(`{"providers": [{"subject":"bar","provider":"oidc1","initial_id_token":%q}]}`, encryptedIDToken)),
 		},
 		CredentialsTypeSAML: {
 			Type:        CredentialsTypeSAML,

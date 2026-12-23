@@ -58,7 +58,7 @@ func newAAL2Identity() *identity.Identity {
 		Credentials: map[identity.CredentialsType]identity.Credentials{
 			identity.CredentialsTypePassword: {
 				Type:        identity.CredentialsTypePassword,
-				Config:      []byte(`{"hashed_password": "$argon2id$v=19$m=32,t=2,p=4$cm94YnRVOW5jZzFzcVE4bQ$MNzk5BtR2vUhrp6qQEjRNw"}`),
+				Config:      []byte(`{"hashed_password": "$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$7hRed4bGU0WkahvmPXpc0emcW3B5qmVf46+JoZ0+6f1Mw8cay3uG/G3ms/Rrnu7gCG6bszo0M8Qp7AUC5SI73g=="}`),
 				Identifiers: []string{testhelpers.RandomEmail()},
 			},
 			identity.CredentialsTypeWebAuthn: {
@@ -78,7 +78,7 @@ func newAAL1Identity() *identity.Identity {
 		Credentials: map[identity.CredentialsType]identity.Credentials{
 			identity.CredentialsTypePassword: {
 				Type:        identity.CredentialsTypePassword,
-				Config:      []byte(`{"hashed_password": "$argon2id$v=19$m=32,t=2,p=4$cm94YnRVOW5jZzFzcVE4bQ$MNzk5BtR2vUhrp6qQEjRNw"}`),
+				Config:      []byte(`{"hashed_password": "$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$7hRed4bGU0WkahvmPXpc0emcW3B5qmVf46+JoZ0+6f1Mw8cay3uG/G3ms/Rrnu7gCG6bszo0M8Qp7AUC5SI73g=="}`),
 				Identifiers: []string{testhelpers.RandomEmail()},
 			},
 		},
@@ -643,7 +643,7 @@ func TestDoesSessionSatisfy(t *testing.T) {
 		return identity.Credentials{
 			Type:        identity.CredentialsTypePassword,
 			Identifiers: []string{testhelpers.RandomEmail()},
-			Config:      []byte(`{"hashed_password": "$argon2id$v=19$m=32,t=2,p=4$cm94YnRVOW5jZzFzcVE4bQ$MNzk5BtR2vUhrp6qQEjRNw"}`),
+			Config:      []byte(`{"hashed_password": "$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$7hRed4bGU0WkahvmPXpc0emcW3B5qmVf46+JoZ0+6f1Mw8cay3uG/G3ms/Rrnu7gCG6bszo0M8Qp7AUC5SI73g=="}`),
 		}
 	}
 	passwordMigration := func() identity.Credentials {
@@ -706,7 +706,7 @@ func TestDoesSessionSatisfy(t *testing.T) {
 	totp := func() identity.Credentials {
 		return identity.Credentials{
 			Type:   identity.CredentialsTypeTOTP,
-			Config: []byte(`{"totp_url": "otpauth://totp/..."}`),
+			Config: []byte(`{"totp_url": "otpauth://totp/test?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&algorithm=SHA512"}`),
 		}
 	}
 	// totpEmpty := identity.Credentials{

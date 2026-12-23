@@ -98,7 +98,7 @@ func (g *ProviderGenericOIDC) AuthCodeURLOptions(r ider) []oauth2.AuthCodeOption
 }
 
 func (g *ProviderGenericOIDC) verifyAndDecodeClaimsWithProvider(ctx context.Context, provider *gooidc.Provider, raw string) (*Claims, error) {
-	// Post-quantum ID tokens (ML-DSA-44/65/87) are verified with
+	// Post-quantum ID tokens (ML-DSA-87 only) are verified with
 	// go-jose; go-oidc only knows the classical algorithms. See
 	// provider_generic_mldsa.go.
 	if alg, kid, err := idTokenAlgorithm(raw); err == nil && isMLDSAAlgorithm(alg) {

@@ -5,7 +5,11 @@ package sessiontokenexchange
 
 import (
 	"context"
+	"crypto/hkdf"
+	"crypto/hmac"
+	"crypto/sha512"
 	"database/sql"
+	"encoding/hex"
 	"time"
 
 	"github.com/gofrs/uuid"
@@ -32,8 +36,14 @@ type Exchanger struct {
 	FlowID    uuid.UUID     `db:"flow_id"`
 	SessionID uuid.NullUUID `db:"session_id"`
 
-	InitCode     string `db:"init_code"`
-	ReturnToCode string `db:"return_to_code"`
+	// InitCode and ReturnToCode are the plaintext exchange codes,
+	// transient only: they are derived from the exchanger ID and a server
+	// secret (DeriveCodes) and only their SHA-512 hashes are persisted.
+	InitCode     string `db:"-"`
+	ReturnToCode string `db:"-"`
+
+	InitCodeHash     string `db:"init_code"`
+	ReturnToCodeHash string `db:"return_to_code"`
 
 	// ExpiresAt bounds redemption: PendingTTL after creation while no
 	// session is attached, RedemptionTTL after a session is attached.
@@ -69,3 +79,31 @@ type (
 		SessionTokenExchangePersister() Persister
 	}
 )
+
+// HashCode returns the SHA-512 hex digest under which an exchange code is
+// stored.
+func HashCode(code string) string {
+	sum := sha512.Sum512([]byte(code))
+	return hex.EncodeToString(sum[:])
+}
+
+// DeriveCodes deterministically derives the init and return-to codes for
+// an exchanger from a server secret: HMAC-SHA-512 with HKDF-SHA-512
+// 64-byte keys, domain-separated per code. Derivation from the exchanger
+// ID (not the flow ID) keeps codes stable when the exchanger moves
+// between flows.
+func DeriveCodes(secret []byte, exchangerID uuid.UUID) Codes {
+	derive := func(purpose string) string {
+		key, err := hkdf.Key(sha512.New, secret, nil, purpose, 64)
+		if err != nil {
+			panic(err) // HKDF-SHA-512 with a 64-byte output cannot fail.
+		}
+		mac := hmac.New(sha512.New, key)
+		mac.Write([]byte(exchangerID.String()))
+		return hex.EncodeToString(mac.Sum(nil))[:64]
+	}
+	return Codes{
+		InitCode:     derive("kratos/session-token-exchange/init-code"),
+		ReturnToCode: derive("kratos/session-token-exchange/return-to-code"),
+	}
+}

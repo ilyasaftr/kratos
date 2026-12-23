@@ -108,7 +108,7 @@ func createIdentityWithAllMethods(ctx context.Context, reg *driver.RegistryDefau
 			identity.CredentialsTypePasskey: {
 				Type:        identity.CredentialsTypePasskey,
 				Identifiers: []string{email},
-				Config:      []byte(`{"credentials":[{"id":"Zm9vZm9v","display_name":"foo"},{"id":"YmFyYmFy","display_name":"bar"}]}`),
+				Config:      []byte(`{"credentials":[{"id":"Zm9vZm9v","algorithm":-7,"display_name":"foo"},{"id":"YmFyYmFy","algorithm":-7,"display_name":"bar"}]}`),
 			},
 		},
 		VerifiableAddresses: []identity.VerifiableAddress{

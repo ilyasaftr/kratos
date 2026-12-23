@@ -5,7 +5,6 @@ package driver
 
 import (
 	"context"
-	"crypto/sha256"
 	"net/http"
 	"strings"
 	"sync"
@@ -121,7 +120,6 @@ type RegistryDefault struct {
 	sessionTokenizer initOnce[*session.Tokenizer]
 
 	passwordHasher    initOnce[hash.Hasher]
-	extraHashers      map[string]NewHasherFn
 	passwordValidator initOnce[password.Validator]
 
 	crypter initOnce[cipher.Cipher]
@@ -535,40 +533,21 @@ func (m *RegistryDefault) SessionHandler() *session.Handler {
 
 func (m *RegistryDefault) Cipher(ctx context.Context) cipher.Cipher {
 	return m.crypter.Get(func() cipher.Cipher {
-		switch alg := m.c.CipherAlgorithm(ctx); alg {
-		case "xchacha20-poly1305":
-			return cipher.NewCryptChaCha20(m.Config())
-		case "aes":
-			return cipher.NewCryptAES(m.Config())
-		case "noop":
-			if !m.c.CipherAllowInsecureNoop(ctx) {
-				m.l.Logger.Fatal("ciphers.algorithm is noop without ciphers.allow_insecure_noop=true: refusing to store sensitive data in plaintext")
-			}
-			m.l.Logger.Warning("ciphers.allow_insecure_noop is set: sensitive data will be stored in plaintext (noop cipher)")
-			return cipher.NewNoop()
-		default:
-			m.l.Logger.Fatalf("unknown ciphers.algorithm %q: refusing to fall back to plaintext storage", alg)
-			return cipher.NewNoop()
+		// AES-256-GCM is the only at-rest cipher; anything else is a
+		// misconfiguration and must fail closed, never fall back to
+		// plaintext or a ChaCha-family cipher.
+		if alg := m.c.CipherAlgorithm(ctx); alg != "aes" {
+			m.l.Logger.Fatalf("unknown ciphers.algorithm %q: the only supported value is \"aes\" (AES-256-GCM)", alg)
 		}
+		return cipher.NewCryptAES(m.Config())
 	})
-}
-
-// WithHashers registers additional password hashers, keyed by the
-// hashers.algorithm value that selects them. See WithExtraHashers.
-func (m *RegistryDefault) WithHashers(hashers map[string]NewHasherFn) {
-	m.extraHashers = hashers
 }
 
 func (m *RegistryDefault) Hasher(ctx context.Context) hash.Hasher {
 	return m.passwordHasher.Get(func() hash.Hasher {
-		alg := m.c.HasherPasswordHashingAlgorithm(ctx)
-		if newHasher, ok := m.extraHashers[alg]; ok {
-			return newHasher(m)
-		}
-		if alg == "bcrypt" {
-			return hash.NewHasherBcrypt(m)
-		}
-		return hash.NewHasherArgon2(m)
+		// PBKDF2-HMAC-SHA-512 is the only password hasher; config
+		// validation rejects every other hashers.algorithm value.
+		return hash.NewHasherPbkdf2(m)
 	})
 }
 
@@ -590,21 +569,8 @@ func (m *RegistryDefault) SelfServiceErrorHandler() *errorx.Handler {
 	return m.errorHandler
 }
 
-// cookieStoreKeyPairs derives the (hashKey, blockKey) pairs securecookie
-// expects: each secret signs, and its SHA-256 digest encrypts. This way a
-// single configured secret yields both signing and encryption, and rotation
-// rotates both.
-func cookieStoreKeyPairs(secrets [][]byte) [][]byte {
-	keys := make([][]byte, 0, 2*len(secrets))
-	for _, k := range secrets {
-		encrypt := sha256.Sum256(k)
-		keys = append(keys, k, encrypt[:])
-	}
-	return keys
-}
-
 func (m *RegistryDefault) CookieManager(ctx context.Context) sessions.StoreExact {
-	cs := sessions.NewCookieStore(cookieStoreKeyPairs(m.Config().SecretsSession(ctx))...)
+	cs := x.NewCookieStore(m.Config().SecretsSession(ctx))
 	cs.Options.Secure = m.Config().SessionCookieSecure(ctx)
 	cs.Options.HttpOnly = true
 
@@ -630,13 +596,7 @@ func (m *RegistryDefault) CookieManager(ctx context.Context) sessions.StoreExact
 
 func (m *RegistryDefault) ContinuityCookieManager(ctx context.Context) sessions.StoreExact {
 	// To support hot reloading, this can not be instantiated only once.
-	secrets := m.Config().SecretsSession(ctx)
-	// Cookies issued before the derived-block-key fix used the raw secrets as
-	// (hashKey, blockKey) pairs. Appending the raw secrets after the derived
-	// pairs keeps those cookies readable as a decode fallback (encoding always
-	// uses the first pair). Remove once cookies issued by pre-fix versions
-	// have expired.
-	cs := sessions.NewCookieStore(append(cookieStoreKeyPairs(secrets), secrets...)...)
+	cs := x.NewCookieStore(m.Config().SecretsSession(ctx))
 	cs.Options.Secure = m.Config().CookieSecure(ctx)
 	cs.Options.HttpOnly = true
 	cs.Options.SameSite = http.SameSiteLaxMode
@@ -692,9 +652,6 @@ func (m *RegistryDefault) Init(ctx context.Context, ctxer contextx.Contextualize
 
 	if o.extraHooks != nil {
 		m.WithHooks(o.extraHooks)
-	}
-	if o.extraHashers != nil {
-		m.WithHashers(o.extraHashers)
 	}
 	if o.extraHandlers != nil {
 		m.WithExtraHandlers(o.extraHandlers)

@@ -73,9 +73,7 @@ secrets:
     - 1
 
 hashers:
-  argon2:
-    memory: foo
+  pbkdf2:
     iterations: foo
-    parallelism: foo
     salt_length: foo
     key_length: foo

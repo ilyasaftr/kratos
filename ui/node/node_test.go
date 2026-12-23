@@ -96,7 +96,6 @@ func TestNodesSort(t *testing.T) {
 			}),
 			node.SortUseOrderAppend([]string{
 				// Lookup
-				node.LookupReveal,
 				node.LookupRegenerate,
 				node.LookupCodes,
 				node.LookupConfirm,

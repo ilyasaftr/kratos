@@ -4,23 +4,28 @@
 package identity_test
 
 import (
-	_ "embed"
+	"encoding/json"
 	"testing"
-	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/ory/kratos/identity"
-	"github.com/ory/kratos/pkg/testhelpers"
-
-	"github.com/ory/x/sqlxx"
 )
 
-func TestToNode(t *testing.T) {
-	c := identity.CredentialsLookupConfig{RecoveryCodes: []identity.RecoveryCode{
-		{Code: "foo", UsedAt: sqlxx.NullTime(time.Unix(1629199958, 0).UTC())},
-		{Code: "bar"},
-		{Code: "baz"},
-		{Code: "oof", UsedAt: sqlxx.NullTime(time.Unix(1629199968, 0).UTC())},
-	}}
+func TestHashRecoveryCode(t *testing.T) {
+	h := identity.HashRecoveryCode("foo")
+	assert.Len(t, h, 128)
+	assert.Equal(t, h, identity.HashRecoveryCode("foo"))
+	assert.NotEqual(t, h, identity.HashRecoveryCode("bar"))
+}
 
-	testhelpers.SnapshotTExcept(t, c.ToNode(), []string{})
+func TestPlaintextCodesToNode(t *testing.T) {
+	n := identity.PlaintextCodesToNode([]string{"foo", "bar"})
+	require.NotNil(t, n)
+	raw, err := json.Marshal(n)
+	require.NoError(t, err)
+	rendered := string(raw)
+	assert.Contains(t, rendered, "foo")
+	assert.Contains(t, rendered, "bar")
 }

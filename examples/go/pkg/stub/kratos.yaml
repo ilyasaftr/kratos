@@ -66,15 +66,10 @@ secrets:
     - 32-LONG-SECRET-NOT-SECURE-AT-ALL
 
 ciphers:
-  algorithm: xchacha20-poly1305
+  algorithm: aes
 
 hashers:
-  argon2:
-    parallelism: 1
-    memory: 128MB
-    iterations: 2
-    salt_length: 16
-    key_length: 16
+  algorithm: pbkdf2
 
 identity:
   default_schema_id: default

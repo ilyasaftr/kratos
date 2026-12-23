@@ -216,7 +216,6 @@ func (b *Builder) addURLEncodedBody(ctx context.Context, jsonnetSnippet []byte, 
 
 func (b *Builder) BuildRequest(ctx context.Context, body interface{}) (*retryablehttp.Request, error) {
 	b.r.Header = b.Config.header
-	b.Config.auth.apply(b.r)
 
 	// According to the HTTP spec any request method, but TRACE is allowed to
 	// have a body. Even this is a bad practice for some of them, like for GET
@@ -224,6 +223,12 @@ func (b *Builder) BuildRequest(ctx context.Context, body interface{}) (*retryabl
 		if err := b.addBody(ctx, body); err != nil {
 			return nil, err
 		}
+	}
+
+	// Auth is applied last so body-signing strategies (hmac_sha512) MAC the
+	// final body bytes.
+	if err := b.Config.auth.apply(b.r); err != nil {
+		return nil, err
 	}
 
 	return b.r.WithContext(ctx), nil
@@ -257,7 +262,6 @@ func (b *Builder) addRawBody(body any) (err error) {
 
 func (b *Builder) BuildRawRequest(ctx context.Context, body any) (*retryablehttp.Request, error) {
 	b.r.Header = b.Config.header
-	b.Config.auth.apply(b.r)
 
 	// According to the HTTP spec any request method, but TRACE is allowed to
 	// have a body. Even this is a bad practice for some of them, like for GET
@@ -265,6 +269,10 @@ func (b *Builder) BuildRawRequest(ctx context.Context, body any) (*retryablehttp
 		if err := b.addRawBody(body); err != nil {
 			return nil, err
 		}
+	}
+
+	if err := b.Config.auth.apply(b.r); err != nil {
+		return nil, err
 	}
 
 	return b.r.WithContext(ctx), nil

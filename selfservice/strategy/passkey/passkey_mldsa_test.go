@@ -131,17 +131,18 @@ func TestPasskeyMLDSAAndFallback(t *testing.T) {
 	for i, a := range config.DefaultCredentialParameters {
 		offer[i] = protocol.CredentialParameter{Type: protocol.PublicKeyCredentialType, Algorithm: a}
 	}
-	require.Equal(t, webauthncose.AlgMLDSA44, offer[0].Algorithm)
+	require.Equal(t, webauthncose.AlgMLDSA87, offer[0].Algorithm)
+	require.Equal(t, []webauthncose.COSEAlgorithmIdentifier{webauthncose.AlgMLDSA87, webauthncose.AlgES256, webauthncose.AlgRS256}, config.DefaultCredentialParameters)
 
-	t.Run("case=ML-DSA-44 registration and login", func(t *testing.T) {
-		priv, err := mldsa.GenerateKey(mldsa.MLDSA44())
+	t.Run("case=ML-DSA-87 registration and login", func(t *testing.T) {
+		priv, err := mldsa.GenerateKey(mldsa.MLDSA87())
 		require.NoError(t, err)
-		coseKey, err := cbor.Marshal(map[int64]any{1: 7, 3: -48, -1: priv.PublicKey().Bytes()})
+		coseKey, err := cbor.Marshal(map[int64]any{1: 7, 3: -50, -1: priv.PublicKey().Bytes()})
 		require.NoError(t, err)
 		u := &virtualUser{}
 		stored, err := virtualRegister(t, web, u, []byte("mldsa-credential-id"), coseKey, offer)
 		require.NoError(t, err)
-		assert.Equal(t, int64(-48), stored.Algorithm)
+		assert.Equal(t, int64(-50), stored.Algorithm)
 		assert.Equal(t, []byte("user-handle-1"), stored.UserHandle)
 		assert.Equal(t, "Passkey", stored.DisplayName)
 		virtualLogin(t, web, u, []byte("mldsa-credential-id"), func(msg []byte) []byte {
@@ -174,9 +175,27 @@ func TestPasskeyMLDSAAndFallback(t *testing.T) {
 	})
 
 	t.Run("case=unrequested algorithm rejected", func(t *testing.T) {
-		mlOnly := []protocol.CredentialParameter{{Type: protocol.PublicKeyCredentialType, Algorithm: webauthncose.AlgMLDSA44}}
+		mlOnly := []protocol.CredentialParameter{{Type: protocol.PublicKeyCredentialType, Algorithm: webauthncose.AlgMLDSA87}}
 		u := &virtualUser{}
 		_, err := virtualRegister(t, web, u, []byte("es256-unrequested-id"), ecCOSE, mlOnly)
 		require.Error(t, err)
+	})
+
+	// Middle-tier stored credentials are rejected at login even though the
+	// authenticator could still sign with them: ML-DSA-44 (-48), ML-DSA-65
+	// (-49) and ES384 (-35) are not in the allowed set, so they never reach
+	// assertion verification. (Rejection test only; no acceptance path.)
+	t.Run("case=stored middle-tier credential rejected", func(t *testing.T) {
+		for _, alg := range []int64{-48, -49, -35, -8} {
+			stored := identity.CredentialWebAuthn{ID: []byte("middle-tier"), Algorithm: alg, IsPasswordless: true}
+			assert.False(t, stored.IsAllowedAlgorithm(), "alg %d", alg)
+			assert.Empty(t, identity.CredentialsWebAuthn{stored}.ToWebAuthn(), "alg %d", alg)
+			assert.Empty(t, identity.CredentialsWebAuthn{stored}.PasswordlessOnly(nil), "alg %d", alg)
+		}
+		for _, alg := range []int64{-50, -7, -257} {
+			stored := identity.CredentialWebAuthn{ID: []byte("allowed"), Algorithm: alg, IsPasswordless: true}
+			assert.True(t, stored.IsAllowedAlgorithm(), "alg %d", alg)
+			assert.Len(t, identity.CredentialsWebAuthn{stored}.ToWebAuthn(), 1, "alg %d", alg)
+		}
 	})
 }

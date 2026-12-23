@@ -23,8 +23,8 @@ import (
 // Post-quantum ID tokens from generic OpenID Connect providers.
 //
 // Mirrors Ory Enterprise v26.4.31: a generic provider configured in
-// selfservice.methods.oidc may sign ID tokens with ML-DSA-44,
-// ML-DSA-65 or ML-DSA-87 (RFC 9964). Kratos accepts them when the
+// selfservice.methods.oidc may sign ID tokens with ML-DSA-87
+// (RFC 9964). Kratos accepts them when the
 // provider lists the algorithm in its discovery document's
 // id_token_signing_alg_values_supported and publishes the key in
 // its JWKS with "kty": "AKP". No configuration change is needed.
@@ -33,7 +33,9 @@ import (
 // ML-DSA, so ML-DSA tokens are verified here with go-jose. Every
 // other algorithm keeps going through go-oidc unchanged.
 
-var mlDSAAlgorithms = []string{"ML-DSA-44", "ML-DSA-65", "ML-DSA-87"}
+// Middle tiers ML-DSA-44/65 are never accepted; a provider that cannot
+// sign ML-DSA-87 uses the global-standard RS256 fallback path instead.
+var mlDSAAlgorithms = []string{"ML-DSA-87"}
 
 // mlDSALeeway bounds clock skew accepted for exp/nbf/iat checks.
 const mlDSALeeway = time.Minute

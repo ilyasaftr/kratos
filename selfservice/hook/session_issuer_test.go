@@ -92,7 +92,7 @@ func TestSessionIssuer(t *testing.T) {
 			body := w.Body.Bytes()
 			assert.Equal(t, i.ID.String(), gjson.GetBytes(body, "identity.id").String())
 			assert.Equal(t, s.ID.String(), gjson.GetBytes(body, "session.id").String())
-			assert.Equal(t, got.Token, gjson.GetBytes(body, "session_token").String())
+			assert.Equal(t, s.Token, gjson.GetBytes(body, "session_token").String())
 		})
 
 		t.Run("flow=spa", func(t *testing.T) {
@@ -230,7 +230,7 @@ func TestSessionIssuer(t *testing.T) {
 			body := w.Body.Bytes()
 			assert.Equal(t, i.ID.String(), gjson.GetBytes(body, "identity.id").String())
 			assert.Equal(t, s.ID.String(), gjson.GetBytes(body, "session.id").String())
-			assert.Equal(t, got.Token, gjson.GetBytes(body, "session_token").String())
+			assert.Equal(t, s.Token, gjson.GetBytes(body, "session_token").String())
 		})
 
 		t.Run("flow=spa", func(t *testing.T) {

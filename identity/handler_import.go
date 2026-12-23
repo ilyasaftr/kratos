@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/pquerna/otp"
 
 	"github.com/pkg/errors"
 
@@ -205,16 +206,28 @@ func (h *Handler) importLookupSecretCredentials(_ context.Context, i *Identity, 
 		}
 		codes = target.RecoveryCodes
 	}
+	// Imported codes arrive as plaintext and are stored only as SHA-512
+	// hashes.
+	for _, c := range creds.Config.Codes {
+		codes = append(codes, RecoveryCode{CodeHash: HashRecoveryCode(c.Code), UsedAt: c.UsedAt})
+	}
 	return i.SetCredentialsWithConfig(
 		CredentialsTypeLookup,
 		Credentials{},
-		CredentialsLookupConfig{
-			RecoveryCodes: append(codes, creds.Config.Codes...),
-		},
+		CredentialsLookupConfig{RecoveryCodes: codes},
 	)
 }
 
 func (h *Handler) importTOTPCredentials(_ context.Context, i *Identity, creds *AdminIdentityImportCredentialsTOTP) error {
+	// TOTP is pinned to HMAC-SHA-512; imported keys declaring any other
+	// algorithm (including the SHA-1 default) are rejected.
+	key, err := otp.NewKeyFromURL(creds.Config.TOTPURL)
+	if err != nil {
+		return errors.WithStack(herodot.ErrBadRequest().WithWrap(err).WithReason("The imported TOTP URL could not be parsed."))
+	}
+	if key.Algorithm() != otp.AlgorithmSHA512 {
+		return errors.WithStack(herodot.ErrBadRequest().WithReason("The imported TOTP key does not use HMAC-SHA-512 (algorithm=SHA512), the only supported TOTP algorithm."))
+	}
 	// The TOTP login flow resolves the credential by joining
 	// identity_credential_identifiers, using the identity ID as the identifier
 	// (see selfservice/strategy/totp/login.go and settings.go). On imports of
@@ -246,8 +259,8 @@ func (h *Handler) ImportPasswordCredentials(ctx context.Context, i *Identity, cr
 		creds.Config.HashedPassword = string(hashed)
 	}
 
-	if !(hash.IsValidHashFormat(hashed)) {
-		return errors.WithStack(herodot.ErrBadRequest().WithReason("The imported password does not match any known hash format."))
+	if !hash.IsPbkdf2Hash(hashed) {
+		return errors.WithStack(herodot.ErrBadRequest().WithReason("The imported password is not a PBKDF2-HMAC-SHA-512 hash, the only supported password hash format."))
 	}
 
 	if err := hash.ValidateImportedHash(hashed); err != nil {

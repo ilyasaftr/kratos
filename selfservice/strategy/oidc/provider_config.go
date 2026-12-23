@@ -24,8 +24,6 @@ const (
 	// AccountLinkingModeAutomatic silently links accounts if the provider verifies email ownership.
 	AccountLinkingModeAutomatic = "automatic"
 
-	// ProviderTypeApple is the provider type for Sign in with Apple.
-	ProviderTypeApple = "apple"
 	// ProviderTypeGoogle is the provider type for Sign in with Google.
 	ProviderTypeGoogle = "google"
 
@@ -54,7 +52,6 @@ type Configuration struct {
 	// - auth0
 	// - vk
 	// - yandex
-	// - apple
 	// - spotify
 	// - netid
 	// - dingtalk
@@ -99,20 +96,6 @@ type Configuration struct {
 	// If the value is `oid` then the the oid (Object ID) is taken to identify users across different services.
 	// The default is `userinfo`.
 	SubjectSource string `json:"subject_source"`
-
-	// TeamId is the Apple Developer Team ID that's needed for the `apple` `provider` to work.
-	// It can be found Apple Developer website and combined with `apple_private_key` and `apple_private_key_id`
-	// is used to generate `client_secret`
-	TeamId string `json:"apple_team_id"`
-
-	// PrivateKeyId is the private Apple key identifier. Keys can be generated via developer.apple.com.
-	// This key should be generated with the `Sign In with Apple` option checked.
-	// This is needed when `provider` is set to `apple`
-	PrivateKeyId string `json:"apple_private_key_id"`
-
-	// PrivateKeyId is the Apple private key identifier that can be downloaded during key generation.
-	// This is needed when `provider` is set to `apple`
-	PrivateKey string `json:"apple_private_key"`
 
 	// Scope specifies optional requested permissions.
 	Scope []string `json:"scope"`
@@ -250,7 +233,6 @@ var supportedProviders = map[string]func(config *Configuration, reg Dependencies
 	"auth0":       NewProviderAuth0,
 	"vk":          NewProviderVK,
 	"yandex":      NewProviderYandex,
-	"apple":       NewProviderApple,
 	"spotify":     NewProviderSpotify,
 	"netid":       NewProviderNetID,
 	"dingtalk":    NewProviderDingTalk,

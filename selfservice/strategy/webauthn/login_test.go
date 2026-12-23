@@ -354,7 +354,7 @@ func TestCompleteLogin(t *testing.T) {
 		})
 
 		t.Run("case=webauthn MFA credentials can not be used for passwordless login", func(t *testing.T) {
-			_, subject := createIdentityAndReturnIdentifier(t.Context(), t, reg, []byte(`{"credentials":[{"id":"Zm9vZm9v","is_passwordless":false,"user_handle":"Zm9vLWhhbmRsZQ=="}]}`))
+			_, subject := createIdentityAndReturnIdentifier(t.Context(), t, reg, []byte(`{"credentials":[{"id":"Zm9vZm9v","algorithm":-7,"is_passwordless":false,"user_handle":"Zm9vLWhhbmRsZQ=="}]}`))
 
 			payload := func(v url.Values) {
 				v.Set("method", identity.CredentialsTypeWebAuthn.String())
@@ -379,7 +379,7 @@ func TestCompleteLogin(t *testing.T) {
 		})
 
 		t.Run("case=should fail if webauthn login is invalid", func(t *testing.T) {
-			_, subject := createIdentityAndReturnIdentifier(t.Context(), t, reg, []byte(`{"credentials":[{"id":"Zm9vZm9v","display_name":"foo","is_passwordless":true,"user_handle":"Zm9vLWhhbmRsZQ=="}]}`))
+			_, subject := createIdentityAndReturnIdentifier(t.Context(), t, reg, []byte(`{"credentials":[{"id":"Zm9vZm9v","algorithm":-7,"display_name":"foo","is_passwordless":true,"user_handle":"Zm9vLWhhbmRsZQ=="}]}`))
 
 			doBrowserFlow := func(t *testing.T, spa bool, browserClient *http.Client, opts ...testhelpers.InitFlowWithOption) {
 				f := testhelpers.InitializeLoginFlowViaBrowser(t, browserClient, publicTS, false, spa, false, false, opts...)
@@ -812,7 +812,7 @@ func TestFormHydration(t *testing.T) {
 		})
 
 		t.Run("case=passwordless enabled and user has passwordless credentials", func(t *testing.T) {
-			id, _ := createIdentityAndReturnIdentifier(ctx, t, reg, []byte(`{"credentials":[{"id":"Zm9vZm9v","display_name":"foo","is_passwordless":true,"user_handle":"Zm9vLWhhbmRsZQ=="}]}`))
+			id, _ := createIdentityAndReturnIdentifier(ctx, t, reg, []byte(`{"credentials":[{"id":"Zm9vZm9v","algorithm":-7,"display_name":"foo","is_passwordless":true,"user_handle":"Zm9vLWhhbmRsZQ=="}]}`))
 			r, f := newFlow(passwordlessEnabled, t)
 			r.Header = testhelpers.NewHTTPClientWithIdentitySessionToken(ctx, t, reg, id).Transport.(*testhelpers.TransportWithHeader).GetHeader()
 			f.Refresh = true
@@ -831,7 +831,7 @@ func TestFormHydration(t *testing.T) {
 		})
 
 		t.Run("case=mfa enabled but user has passwordless credentials", func(t *testing.T) {
-			id, _ := createIdentityAndReturnIdentifier(ctx, t, reg, []byte(`{"credentials":[{"id":"Zm9vZm9v","display_name":"foo","is_passwordless":true,"user_handle":"Zm9vLWhhbmRsZQ=="}]}`))
+			id, _ := createIdentityAndReturnIdentifier(ctx, t, reg, []byte(`{"credentials":[{"id":"Zm9vZm9v","algorithm":-7,"display_name":"foo","is_passwordless":true,"user_handle":"Zm9vLWhhbmRsZQ=="}]}`))
 			r, f := newFlow(mfaEnabled, t)
 			r.Header = testhelpers.NewHTTPClientWithIdentitySessionToken(ctx, t, reg, id).Transport.(*testhelpers.TransportWithHeader).GetHeader()
 			f.Refresh = true
@@ -949,7 +949,7 @@ func TestFormHydration(t *testing.T) {
 				mfaEnabled := contextx.WithConfigValue(mfaEnabled, config.ViperKeySecurityAccountEnumerationMitigate, false)
 				passwordlessEnabled := contextx.WithConfigValue(passwordlessEnabled, config.ViperKeySecurityAccountEnumerationMitigate, false)
 
-				id, _ := createIdentityAndReturnIdentifier(ctx, t, reg, []byte(`{"credentials":[{"id":"Zm9vZm9v","display_name":"foo","is_passwordless":true,"user_handle":"Zm9vLWhhbmRsZQ=="}]}`))
+				id, _ := createIdentityAndReturnIdentifier(ctx, t, reg, []byte(`{"credentials":[{"id":"Zm9vZm9v","algorithm":-7,"display_name":"foo","is_passwordless":true,"user_handle":"Zm9vLWhhbmRsZQ=="}]}`))
 
 				t.Run("case=identity has webauthn", func(t *testing.T) {
 					t.Run("case=passwordless enabled", func(t *testing.T) {

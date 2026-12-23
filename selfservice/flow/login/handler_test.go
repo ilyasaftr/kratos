@@ -17,6 +17,7 @@ import (
 	"github.com/gobuffalo/httptest"
 	"github.com/gofrs/uuid"
 	"github.com/pkg/errors"
+	"github.com/pquerna/otp"
 	stdtotp "github.com/pquerna/otp/totp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -147,7 +148,7 @@ func TestFlowLifecycle(t *testing.T) {
 			identity.CredentialsTypePassword: {
 				Type:        identity.CredentialsTypePassword,
 				Identifiers: []string{id1mail},
-				Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$2a$08$.cOYmAd.vCpDOoiVJrO5B.hjTLKQQ6cAK40u8uB.FnZDyPvVvQ9Q."}`), // foobar
+				Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$FWhvU3QKcLm6ijttVlNZ31UoOxv/YMWBtDb5uFEwojbkqthQflggqAFpsjkULXK3HZ23dLZX+XT3Fdgjjy6jjw=="}`), // foobar
 			},
 		},
 		State:  identity.StateActive,
@@ -158,7 +159,7 @@ func TestFlowLifecycle(t *testing.T) {
 			identity.CredentialsTypePassword: {
 				Type:        identity.CredentialsTypePassword,
 				Identifiers: []string{id2mail},
-				Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$2a$08$.cOYmAd.vCpDOoiVJrO5B.hjTLKQQ6cAK40u8uB.FnZDyPvVvQ9Q."}`), // foobar
+				Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$FWhvU3QKcLm6ijttVlNZ31UoOxv/YMWBtDb5uFEwojbkqthQflggqAFpsjkULXK3HZ23dLZX+XT3Fdgjjy6jjw=="}`), // foobar
 			},
 		},
 		State:  identity.StateActive,
@@ -448,7 +449,7 @@ func TestFlowLifecycle(t *testing.T) {
 					"password": {
 						Type:        "password",
 						Identifiers: []string{email},
-						Config:      sqlxx.JSONRawMessage(`{"hashed_password": "$argon2id$v=19$m=32,t=2,p=4$cm94YnRVOW5jZzFzcVE4bQ$MNzk5BtR2vUhrp6qQEjRNw"}`),
+						Config:      sqlxx.JSONRawMessage(`{"hashed_password": "$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$FWhvU3QKcLm6ijttVlNZ31UoOxv/YMWBtDb5uFEwojbkqthQflggqAFpsjkULXK3HZ23dLZX+XT3Fdgjjy6jjw=="}`),
 					},
 				},
 				Traits:   identity.Traits(fmt.Sprintf(`{"email":"%s"}`, email)),
@@ -501,7 +502,7 @@ func TestFlowLifecycle(t *testing.T) {
 			flowID := respURL.Query().Get("flow")
 			require.NotEmpty(t, flowID)
 
-			code, err := stdtotp.GenerateCode(key.Secret(), time.Now())
+			code, err := stdtotp.GenerateCodeCustom(key.Secret(), time.Now(), stdtotp.ValidateOpts{Period: 30, Skew: 1, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA512})
 			require.NoError(t, err)
 
 			req, err = http.NewRequest("GET", ts.URL+login.RouteGetFlow+"?id="+flowID, nil)

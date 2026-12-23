@@ -11,7 +11,6 @@ import (
 	"github.com/ory/x/otelx"
 
 	"github.com/pquerna/otp"
-	"github.com/pquerna/otp/totp"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 
@@ -187,7 +186,7 @@ func (s *Strategy) continueSettingsFlowAddTOTP(ctx context.Context, ctxUpdate *s
 		return nil, schema.NewRequiredError("#/totp_code", "totp_code")
 	}
 
-	if !totp.Validate(p.ValidationTOTP, key.Secret()) {
+	if !ValidateCode(p.ValidationTOTP, key) {
 		return nil, schema.NewTOTPVerifierWrongError("#/totp_code")
 	}
 

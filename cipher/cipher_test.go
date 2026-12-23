@@ -28,7 +28,6 @@ func TestCipher(t *testing.T) {
 
 	ciphers := []cipher.Cipher{
 		cipher.NewCryptAES(reg.Config()),
-		cipher.NewCryptChaCha20(reg.Config()),
 	}
 
 	for _, c := range ciphers {
@@ -75,20 +74,13 @@ func TestCipher(t *testing.T) {
 
 				// Valid hex that decodes to fewer bytes than the AEAD nonce must be
 				// a clean error, not a panic: a corrupt or truncated stored
-				// ciphertext must never crash the caller. 16 bytes (32 hex chars)
-				// clears the hex-length check but is shorter than XChaCha20's
-				// 24-byte nonce.
+				// ciphertext must never crash the caller.
 				_, err = c.Decrypt(ctx, hex.EncodeToString([]byte("sixteen-bytes!!!")))
 				require.Error(t, err)
 			})
 		})
 	}
 
-	c := cipher.NewNoop()
-	t.Run(fmt.Sprintf("cipher=%T", c), func(t *testing.T) {
-		t.Parallel()
-		testAllWork(ctx, t, c)
-	})
 }
 
 func TestAESBackwardsCompatibility(t *testing.T) {

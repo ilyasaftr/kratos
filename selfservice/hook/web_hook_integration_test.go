@@ -737,7 +737,7 @@ func TestWebHooks(t *testing.T) {
 					identity.CredentialsTypePassword: {
 						Type:        "password",
 						Identifiers: []string{"test"},
-						Config:      []byte(`{"hashed_password":"$argon2id$v=19$m=65536,t=1,p=1$Z3JlZW5hbmRlcnNlY3JldA$Z3JlZW5hbmRlcnNlY3JldA"}`),
+						Config:      []byte(`{"hashed_password":"$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$7hRed4bGU0WkahvmPXpc0emcW3B5qmVf46+JoZ0+6f1Mw8cay3uG/G3ms/Rrnu7gCG6bszo0M8Qp7AUC5SI73g=="}`),
 					},
 				},
 				ExternalID: "original-external-id",

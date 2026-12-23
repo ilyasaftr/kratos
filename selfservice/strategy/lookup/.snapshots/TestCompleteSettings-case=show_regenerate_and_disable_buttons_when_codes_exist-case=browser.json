@@ -15,7 +15,7 @@
   {
     "attributes": {
       "disabled": false,
-      "name": "lookup_secret_reveal",
+      "name": "lookup_secret_regenerate",
       "node_type": "input",
       "type": "submit",
       "value": "true"
@@ -24,8 +24,27 @@
     "messages": [],
     "meta": {
       "label": {
-        "id": 1050007,
-        "text": "Reveal backup recovery codes",
+        "id": 1050008,
+        "text": "Generate new backup recovery codes",
+        "type": "info"
+      }
+    },
+    "type": "input"
+  },
+  {
+    "attributes": {
+      "disabled": false,
+      "name": "lookup_secret_disable",
+      "node_type": "input",
+      "type": "submit",
+      "value": "true"
+    },
+    "group": "lookup_secret",
+    "messages": [],
+    "meta": {
+      "label": {
+        "id": 1050016,
+        "text": "Disable this method",
         "type": "info"
       }
     },

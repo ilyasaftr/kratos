@@ -69,15 +69,13 @@ func SetSubjectClaim(claims map[string]any, session *Session, subjectSource stri
 	return nil
 }
 
-// signingKey loads the template's JWKS (file:// or base64:// only, as
-// before) and returns the first private key in the set. The set is
-// parsed with go-jose so post-quantum AKP keys (ML-DSA-44/65/87,
-// RFC 9964) work next to the classical key types; this mirrors the
-// Ory Enterprise v26.4.30 session tokenizer shape, where the
-// template's jwks_url carries an AKP JWK with alg ML-DSA-44/65/87
-// and no other configuration changes. To rotate, prepend the new
-// key: the first private key signs, older keys stay in the set for
-// verifiers until every token they signed has expired.
+// signingKey loads the template's JWKS (file:// or base64:// only) and
+// returns the first private key in the set. Kratos signs tokenized
+// sessions itself, so the key must be ML-DSA-87 (AKP, RFC 9964): any
+// other algorithm, including middle-tier ML-DSA-44/65 and classical
+// ES256/RS256, is rejected fail-closed (CNSA-2.0-aligned). To rotate,
+// prepend the new key: the first private key signs, older keys stay in
+// the set for verifiers until every token they signed has expired.
 func (s *Tokenizer) signingKey(ctx context.Context, jwksURL string) (*jose.JSONWebKey, error) {
 	raw, err := fetcher.NewFetcher(
 		fetcher.WithCache(s.cache, time.Hour),
@@ -112,8 +110,8 @@ func (s *Tokenizer) TokenizeSession(ctx context.Context, template string, sessio
 	if err != nil {
 		return err
 	}
-	if key.Algorithm == "" {
-		return errors.WithStack(herodot.ErrBadRequest().WithReasonf("The JSON Web Key must include a valid \"alg\" parameter but \"%s\" was given.", key.Algorithm))
+	if key.Algorithm != "ML-DSA-87" {
+		return errors.WithStack(herodot.ErrBadRequest().WithReasonf("The JSON Web Key must use alg \"ML-DSA-87\" but \"%s\" was given.", key.Algorithm))
 	}
 
 	vm, err := s.r.JsonnetVM(ctx)

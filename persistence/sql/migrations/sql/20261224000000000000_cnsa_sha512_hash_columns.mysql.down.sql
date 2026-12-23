@@ -1,0 +1,10 @@
+ALTER TABLE `sessions` MODIFY COLUMN `token` VARCHAR(64);
+ALTER TABLE `sessions` MODIFY COLUMN `logout_token` VARCHAR(64);
+ALTER TABLE `session_token_exchanges` MODIFY COLUMN `init_code` VARCHAR(64);
+ALTER TABLE `session_token_exchanges` MODIFY COLUMN `return_to_code` VARCHAR(64);
+ALTER TABLE `identity_recovery_codes` MODIFY COLUMN `code` VARCHAR(64);
+ALTER TABLE `identity_verification_codes` MODIFY COLUMN `code_hmac` VARCHAR(64);
+ALTER TABLE `identity_login_codes` MODIFY COLUMN `code` VARCHAR(64);
+ALTER TABLE `identity_registration_codes` MODIFY COLUMN `code` VARCHAR(64);
+ALTER TABLE `identity_recovery_tokens` MODIFY COLUMN `token` VARCHAR(64);
+ALTER TABLE `identity_verification_tokens` MODIFY COLUMN `token` VARCHAR(64);

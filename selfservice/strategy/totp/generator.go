@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/base64"
 	"image/png"
+	"time"
 
 	"github.com/pkg/errors"
 	"github.com/pquerna/otp"
@@ -16,16 +17,30 @@ import (
 	"github.com/ory/kratos/driver/config"
 )
 
-// rfc4226 recommends:
-//
-// The algorithm MUST use a strong shared secret. The length of
-// the shared secret MUST be at least 128 bits. This document
-// RECOMMENDs a shared secret length of 160 bits.
-//
-// So we need 160/8 = 20 key length. stdtotp.Generate uses the key
-// length for reading from crypto.Rand.
-const secretSize = 160 / 8
+// TOTP is pinned to HMAC-SHA-512 with a 64-byte secret
+// (CNSA-2.0-aligned; no SHA-1/SHA-256 generation or validation path).
+const secretSize = 64
 const digits = otp.DigitsSix
+
+// Algorithm is the only TOTP hash algorithm generated or accepted.
+const Algorithm = otp.AlgorithmSHA512
+
+// ValidateCode validates a TOTP code against a stored otpauth key. The
+// key must declare algorithm=SHA512; keys without it (the SHA-1 default)
+// or with any other algorithm are rejected fail-closed, and validation
+// always uses HMAC-SHA-512 regardless of what the URL claims.
+func ValidateCode(code string, key *otp.Key) bool {
+	if key == nil || key.Algorithm() != Algorithm {
+		return false
+	}
+	valid, err := stdtotp.ValidateCustom(code, key.Secret(), time.Now(), stdtotp.ValidateOpts{
+		Period:    30,
+		Skew:      1,
+		Digits:    digits,
+		Algorithm: Algorithm,
+	})
+	return err == nil && valid
+}
 
 func NewKey(ctx context.Context, accountName string, d interface {
 	config.Provider
@@ -36,6 +51,7 @@ func NewKey(ctx context.Context, accountName string, d interface {
 		SecretSize:  secretSize,
 		Digits:      digits,
 		Period:      30,
+		Algorithm:   Algorithm,
 	})
 	if err != nil {
 		return nil, errors.WithStack(err)
