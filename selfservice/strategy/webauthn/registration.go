@@ -25,7 +25,6 @@ import (
 	"github.com/ory/kratos/selfservice/flow/registration"
 	"github.com/ory/kratos/ui/container"
 	"github.com/ory/kratos/ui/node"
-	"github.com/ory/kratos/x"
 	"github.com/ory/kratos/x/webauthnx"
 )
 
@@ -145,6 +144,11 @@ func (s *Strategy) Register(_ http.ResponseWriter, r *http.Request, regFlow *reg
 			herodot.ErrInternalServerError().WithReasonf("Expected WebAuthN in internal context to be an object but got: %s", err)))
 	}
 
+	if err := identity.ValidateWebAuthnUserHandle(webAuthnSess.UserID); err != nil {
+		return s.handleRegistrationError(r, regFlow, p, errors.WithStack(
+			herodot.ErrInternalServerError().WithReasonf("Expected WebAuthN session data to contain a valid user handle.").WithDebug(err.Error())))
+	}
+
 	webAuthnResponse, err := protocol.ParseCredentialCreationResponseBody(strings.NewReader(p.Register))
 	if err != nil {
 		return s.handleRegistrationError(r, regFlow, p, errors.WithStack(
@@ -173,11 +177,10 @@ func (s *Strategy) Register(_ http.ResponseWriter, r *http.Request, regFlow *reg
 			webauthnx.ErrCreateCredential(err)))
 	}
 
-	credentialWebAuthn := identity.CredentialFromWebAuthn(credential, true)
+	credentialWebAuthn := identity.CredentialFromWebAuthn(credential, true, webAuthnSess.UserID)
 	credentialWebAuthn.DisplayName = p.RegisterDisplayName
 	credentialWebAuthnConfig, err := json.Marshal(identity.CredentialsWebAuthnConfig{
 		Credentials: identity.CredentialsWebAuthn{*credentialWebAuthn},
-		UserHandle:  webAuthnSess.UserID,
 	})
 	if err != nil {
 		return s.handleRegistrationError(r, regFlow, p, errors.WithStack(
@@ -213,8 +216,7 @@ func (s *Strategy) injectWebauthnRegistrationOptions(r *http.Request, f *registr
 		return nil, errors.WithStack(err)
 	}
 
-	webauthID := x.NewUUID()
-	user := webauthnx.NewUser(webauthID[:], nil, s.d.Config().WebAuthnConfig(ctx))
+	user := webauthnx.NewUser(identity.NewWebAuthnUserHandle(), nil, s.d.Config().WebAuthnConfig(ctx))
 	option, sessionData, err := web.BeginRegistration(user, webauthn.WithCredentialParameters(s.d.Config().WebAuthnCredentialParameters(ctx)))
 	if err != nil {
 		return nil, errors.WithStack(err)

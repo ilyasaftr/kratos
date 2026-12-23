@@ -4,7 +4,9 @@
 package webauthn
 
 import (
+	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -81,7 +83,11 @@ func (s *Strategy) populateLoginMethod(r *http.Request, sr *login.Flow, i *ident
 		return errors.WithStack(herodot.ErrInternalServerError().WithReasonf("Unable to initiate WebAuth.").WithDebug(err.Error()))
 	}
 
-	options, sessionData, err := web.BeginLogin(webauthnx.NewUser(conf.UserHandle, webAuthCreds, web.Config))
+	// Each credential carries its own user handle, so there is no single
+	// user ID for this ceremony: begin it with a nil ID and the credential
+	// allowlist only. The assertion options carry no user.id; the handle is
+	// bound to the asserted credential when the login finishes.
+	options, sessionData, err := web.BeginLogin(webauthnx.NewUser(nil, webAuthCreds, web.Config))
 	if err != nil {
 		return errors.WithStack(herodot.ErrInternalServerError().WithReasonf("Unable to initiate WebAuth login.").WithDebug(err.Error()))
 	}
@@ -287,7 +293,36 @@ func (s *Strategy) loginAuthenticate(ctx context.Context, r *http.Request, f *lo
 		webAuthCreds = o.Credentials.ToWebAuthn()
 	}
 
-	validatedCredential, err := web.ValidateLogin(webauthnx.NewUser(o.UserHandle, webAuthCreds, web.Config), webAuthnSess, webAuthnResponse)
+	// Bind the assertion to the stored credential it claims to be: locate it
+	// by raw ID within the AAL-filtered credential set and require its stored
+	// user handle to be valid. Credentials may each carry a different handle,
+	// so the handle comes from the asserted credential, never from the
+	// config. An assertion user handle, when present, must match the stored
+	// handle; non-discoverable keys return none, which is fine because the
+	// credential ID plus signature already identify the credential.
+	inFilteredSet := make(map[string]struct{}, len(webAuthCreds))
+	for _, cred := range webAuthCreds {
+		inFilteredSet[string(cred.ID)] = struct{}{}
+	}
+	var stored *identity.CredentialWebAuthn
+	for k := range o.Credentials {
+		if _, ok := inFilteredSet[string(o.Credentials[k].ID)]; ok &&
+			bytes.Equal(o.Credentials[k].ID, webAuthnResponse.RawID) {
+			stored = &o.Credentials[k]
+			break
+		}
+	}
+	assertionHandle := webAuthnResponse.Response.UserHandle
+	if stored == nil || stored.ValidateUserHandle() != nil ||
+		(len(assertionHandle) > 0 && subtle.ConstantTimeCompare(assertionHandle, stored.UserHandle) != 1) {
+		return nil, s.handleLoginError(r, f, errors.WithStack(schema.NewWebAuthnVerifierWrongError("#/")))
+	}
+
+	// ValidateLogin requires the session and user IDs to agree; both are the
+	// stored handle of the asserted credential (the session began with a nil
+	// user ID, see populateLoginMethod).
+	webAuthnSess.UserID = stored.UserHandle
+	validatedCredential, err := web.ValidateLogin(webauthnx.NewUser(stored.UserHandle, webAuthCreds, web.Config), webAuthnSess, webAuthnResponse)
 	if err != nil {
 		return nil, s.handleLoginError(r, f, errors.WithStack(schema.NewWebAuthnVerifierWrongError("#/")))
 	}

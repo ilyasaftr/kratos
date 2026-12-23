@@ -89,6 +89,28 @@ func TestUpgradeCredentials(t *testing.T) {
 		t.Run("from=v1", func(t *testing.T) {
 			run(t, []string{}, string(webAuthnV1), 1, CredentialsTypeWebAuthn, 1)
 		})
+
+		t.Run("from=v0 with a config-level user handle drops it without synthesizing one", func(t *testing.T) {
+			// The handle lives on each credential. A stray config-level handle
+			// is dropped, never carried over or synthesized from the identity
+			// ID, and no per-credential handle is invented either.
+			i := &Identity{
+				ID: uuid.FromStringOrNil("4d64fa08-20fc-450d-bebd-ebd7c7b6e249"),
+				Credentials: map[CredentialsType]Credentials{
+					CredentialsTypeWebAuthn: {
+						Identifiers: []string{"4d64fa08-20fc-450d-bebd-ebd7c7b6e249"},
+						Type:        CredentialsTypeWebAuthn,
+						Version:     0,
+						Config:      []byte(`{"credentials":[{"id":"Zm9v"}],"user_handle":"c29tZS1oYW5kbGU="}`),
+					},
+				},
+			}
+
+			require.NoError(t, UpgradeCredentials(i))
+			config := i.Credentials[CredentialsTypeWebAuthn].Config
+			assert.NotContains(t, string(config), "user_handle")
+			assert.Equal(t, 1, i.Credentials[CredentialsTypeWebAuthn].Version)
+		})
 	})
 
 	t.Run("type=password", func(t *testing.T) {

@@ -4,7 +4,9 @@
 package passkey
 
 import (
+	"bytes"
 	"context"
+	"crypto/subtle"
 	_ "embed"
 	"encoding/json"
 	"net/http"
@@ -236,16 +238,10 @@ func (s *Strategy) loginAuthenticate(ctx context.Context, r *http.Request, f *lo
 	}
 	webAuthnSess.UserID = nil
 
-	userHandle := webAuthnResponse.Response.UserHandle
-	credentialType := identity.CredentialsTypePasskey
-	i, _, err := s.d.PrivilegedIdentityPool().FindByCredentialsIdentifier(ctx, identity.CredentialsTypePasskey, string(userHandle))
+	assertionHandle := webAuthnResponse.Response.UserHandle
+	i, _, err := s.d.PrivilegedIdentityPool().FindByCredentialsIdentifier(ctx, identity.CredentialsTypePasskey, string(assertionHandle))
 	if err != nil {
-		// Migration strategy: Don't give up yet! If we don't find a "passkey" credential
-		// here, look for a "webauthn" credential next
-		if i, err = s.d.PrivilegedIdentityPool().FindIdentityByWebauthnUserHandle(ctx, userHandle); err != nil {
-			return nil, s.handleLoginError(r, f, errors.WithStack(schema.NewNoWebAuthnCredentials()))
-		}
-		credentialType = identity.CredentialsTypeWebAuthn
+		return nil, s.handleLoginError(r, f, errors.WithStack(schema.NewNoWebAuthnCredentials()))
 	}
 	err = s.d.PrivilegedIdentityPool().HydrateIdentityAssociations(ctx, i, identity.ExpandCredentials)
 	if err != nil {
@@ -254,7 +250,7 @@ func (s *Strategy) loginAuthenticate(ctx context.Context, r *http.Request, f *lo
 			WithWrap(err)), i.ID))
 	}
 
-	c, ok := i.GetCredentials(credentialType)
+	c, ok := i.GetCredentials(identity.CredentialsTypePasskey)
 	if !ok {
 		return nil, s.handleLoginError(r, f, errors.WithStack(schema.NewNoWebAuthnRegistered()))
 	}
@@ -267,10 +263,35 @@ func (s *Strategy) loginAuthenticate(ctx context.Context, r *http.Request, f *lo
 			WithWrap(err)), i.ID))
 	}
 
+	// Bind the assertion to the stored credential it claims to be: the
+	// credential is located by its raw ID among the identity's stored
+	// passwordless credentials, and the assertion's user handle must match
+	// the handle bound to that credential at registration. The handle the
+	// authenticator echoes back is never trusted on its own, and a stored
+	// credential without a valid handle can never authenticate.
+	var stored *identity.CredentialWebAuthn
+	for k := range o.Credentials {
+		if o.Credentials[k].IsPasswordless && bytes.Equal(o.Credentials[k].ID, webAuthnResponse.RawID) {
+			stored = &o.Credentials[k]
+			break
+		}
+	}
+	if stored == nil || stored.ValidateUserHandle() != nil ||
+		subtle.ConstantTimeCompare(assertionHandle, stored.UserHandle) != 1 {
+		return nil, s.handleLoginError(r, f, x.WrapWithIdentityIDError(errors.WithStack(schema.NewWebAuthnVerifierWrongError("#/")), i.ID))
+	}
+	storedHandle := stored.UserHandle
+
 	webAuthCreds := o.Credentials.PasswordlessOnly(&webAuthnResponse.Response.AuthenticatorData.Flags)
 	validatedCredential, err := web.ValidateDiscoverableLogin(
 		func(rawID, userHandle []byte) (user webauthn.User, err error) {
-			return webauthnx.NewUser(userHandle, webAuthCreds, web.Config), nil
+			if !bytes.Equal(rawID, webAuthnResponse.RawID) ||
+				subtle.ConstantTimeCompare(userHandle, storedHandle) != 1 {
+				return nil, errors.New("assertion does not match the stored passkey credential")
+			}
+			// The user is identified by the stored handle, never by the
+			// handle echoed in the assertion.
+			return webauthnx.NewUser(storedHandle, webAuthCreds, web.Config), nil
 		}, webAuthnSess, webAuthnResponse)
 	if err != nil {
 		return nil, s.handleLoginError(r, f, x.WrapWithIdentityIDError(errors.WithStack(schema.NewWebAuthnVerifierWrongError("#/")), i.ID))
@@ -278,9 +299,8 @@ func (s *Strategy) loginAuthenticate(ctx context.Context, r *http.Request, f *lo
 
 	// Persist the updated signature counter and clone warning for W3C WebAuthn
 	// clone detection. This must not block the login: the user already proved
-	// possession of the authenticator. Use credentialType, which may be webauthn
-	// (legacy migration path) rather than passkey.
-	webauthnx.UpdateSignCountAfterLogin(ctx, s.d, i, credentialType, validatedCredential)
+	// possession of the authenticator.
+	webauthnx.UpdateSignCountAfterLogin(ctx, s.d, i, identity.CredentialsTypePasskey, validatedCredential)
 
 	// Remove the WebAuthn URL from the internal context now that it is set!
 	f.InternalContext, err = sjson.DeleteBytes(f.InternalContext, flow.PrefixInternalContextKey(s.ID(), InternalContextKeySessionData))
@@ -332,9 +352,14 @@ func (s *Strategy) PopulateLoginMethodFirstFactorRefresh(r *http.Request, f *log
 	if err != nil {
 		return errors.WithStack(err)
 	}
+	// Each credential carries its own user handle, so there is no single
+	// user ID for this ceremony: begin it with a nil ID and the credential
+	// allowlist only. The session data therefore carries no user ID, which
+	// keeps it a discoverable login whose assertion is bound to the stored
+	// credential (and its handle) in loginAuthenticate.
 	option, sessionData, err := webAuthn.BeginLogin(&webauthnx.User{
 		Name:        passkeyIdentifier,
-		ID:          conf.UserHandle,
+		ID:          nil,
 		Credentials: webAuthCreds,
 		Config:      webAuthn.Config,
 	})

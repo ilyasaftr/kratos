@@ -4,6 +4,8 @@
 package identity
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -27,28 +29,29 @@ func TestCredentialConversion(t *testing.T) {
 		},
 	}
 
-	actual := CredentialFromWebAuthn(expected, false).ToWebAuthn()
+	userHandle := []byte("user-handle-1")
+	actual := CredentialFromWebAuthn(expected, false, userHandle).ToWebAuthn()
 	assert.Equal(t, expected, actual)
 
-	actualList := CredentialsWebAuthn{*CredentialFromWebAuthn(expected, false)}.ToWebAuthnFiltered(AuthenticatorAssuranceLevel2, nil)
+	actualList := CredentialsWebAuthn{*CredentialFromWebAuthn(expected, false, userHandle)}.ToWebAuthnFiltered(AuthenticatorAssuranceLevel2, nil)
 	assert.Equal(t, []webauthn.Credential{*expected}, actualList)
 
-	actualList = CredentialsWebAuthn{*CredentialFromWebAuthn(expected, true)}.ToWebAuthnFiltered(AuthenticatorAssuranceLevel1, nil)
+	actualList = CredentialsWebAuthn{*CredentialFromWebAuthn(expected, true, userHandle)}.ToWebAuthnFiltered(AuthenticatorAssuranceLevel1, nil)
 	assert.Equal(t, []webauthn.Credential{*expected}, actualList)
 
-	actualList = CredentialsWebAuthn{*CredentialFromWebAuthn(expected, true)}.ToWebAuthnFiltered(AuthenticatorAssuranceLevel2, nil)
+	actualList = CredentialsWebAuthn{*CredentialFromWebAuthn(expected, true, userHandle)}.ToWebAuthnFiltered(AuthenticatorAssuranceLevel2, nil)
 	assert.Len(t, actualList, 0)
 
-	actualList = CredentialsWebAuthn{*CredentialFromWebAuthn(expected, false)}.ToWebAuthnFiltered(AuthenticatorAssuranceLevel1, nil)
+	actualList = CredentialsWebAuthn{*CredentialFromWebAuthn(expected, false, userHandle)}.ToWebAuthnFiltered(AuthenticatorAssuranceLevel1, nil)
 	assert.Len(t, actualList, 0)
 
-	fromWebAuthn := CredentialFromWebAuthn(expected, true)
+	fromWebAuthn := CredentialFromWebAuthn(expected, true, userHandle)
 	assert.True(t, fromWebAuthn.IsPasswordless)
-	fromWebAuthn = CredentialFromWebAuthn(expected, false)
+	fromWebAuthn = CredentialFromWebAuthn(expected, false, userHandle)
 	assert.False(t, fromWebAuthn.IsPasswordless)
 
 	expected.Authenticator.AAGUID = uuid.Must(uuid.FromString("ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4")).Bytes()
-	fromWebAuthn = CredentialFromWebAuthn(expected, false)
+	fromWebAuthn = CredentialFromWebAuthn(expected, false, userHandle)
 	assert.Equal(t, "Google Password Manager", fromWebAuthn.DisplayName)
 }
 
@@ -190,11 +193,11 @@ func TestUpdateFromLogin(t *testing.T) {
 }
 
 func TestPasswordlessOnly(t *testing.T) {
-	a := *CredentialFromWebAuthn(&webauthn.Credential{ID: []byte("a")}, false)
-	b := *CredentialFromWebAuthn(&webauthn.Credential{ID: []byte("b")}, false)
-	c := *CredentialFromWebAuthn(&webauthn.Credential{ID: []byte("c")}, true)
-	d := *CredentialFromWebAuthn(&webauthn.Credential{ID: []byte("d")}, false)
-	e := *CredentialFromWebAuthn(&webauthn.Credential{ID: []byte("e")}, true)
+	a := *CredentialFromWebAuthn(&webauthn.Credential{ID: []byte("a")}, false, []byte("handle-a"))
+	b := *CredentialFromWebAuthn(&webauthn.Credential{ID: []byte("b")}, false, []byte("handle-b"))
+	c := *CredentialFromWebAuthn(&webauthn.Credential{ID: []byte("c")}, true, []byte("handle-c"))
+	d := *CredentialFromWebAuthn(&webauthn.Credential{ID: []byte("d")}, false, []byte("handle-d"))
+	e := *CredentialFromWebAuthn(&webauthn.Credential{ID: []byte("e")}, true, []byte("handle-e"))
 	expected := CredentialsWebAuthn{a, b, c, d, e}
 
 	actual := expected.PasswordlessOnly(nil)
@@ -213,7 +216,7 @@ func TestCredentialFromWebAuthnRecordsAlgorithm(t *testing.T) {
 		Authenticator: webauthn.Authenticator{
 			AAGUID: uuid.Must(uuid.FromString("00000000-0000-0000-0000-000000000001")).Bytes(),
 		},
-	}, true)
+	}, true, []byte("handle-mldsa"))
 	assert.Equal(t, int64(-48), cred.Algorithm)
 	assert.Equal(t, "Passkey", cred.DisplayName)
 
@@ -222,6 +225,115 @@ func TestCredentialFromWebAuthnRecordsAlgorithm(t *testing.T) {
 	cred = CredentialFromWebAuthn(&webauthn.Credential{
 		ID:        []byte("mldsa-cred-2"),
 		PublicKey: []byte{0xa3, 0x01, 0x07, 0x03, 0x38, 0x2f, 0x20, 0x41, 0x01},
-	}, true)
+	}, true, []byte("handle-mldsa-2"))
 	assert.Equal(t, int64(-48), cred.Algorithm)
+}
+
+func TestCredentialFromWebAuthnRecordsUserHandle(t *testing.T) {
+	t.Parallel()
+
+	handle := []byte("ceremony-user-handle")
+	cred := CredentialFromWebAuthn(&webauthn.Credential{ID: []byte("cred-1")}, true, handle)
+	assert.Equal(t, []byte("ceremony-user-handle"), cred.UserHandle)
+
+	// The stored handle is a clone: mutating the ceremony's slice afterwards
+	// must not rewrite the credential's binding.
+	handle[0] = 'X'
+	assert.Equal(t, []byte("ceremony-user-handle"), cred.UserHandle)
+}
+
+func TestCredentialsWebAuthnConfigUserHandleJSON(t *testing.T) {
+	t.Parallel()
+
+	config := CredentialsWebAuthnConfig{Credentials: CredentialsWebAuthn{
+		{ID: []byte("cred-1"), PublicKey: []byte("pk-1"), UserHandle: []byte("handle-1")},
+		{ID: []byte("cred-2"), PublicKey: []byte("pk-2"), UserHandle: []byte("handle-2")},
+	}}
+
+	encoded, err := json.Marshal(config)
+	require.NoError(t, err)
+
+	// The handle lives on each credential, never on the config.
+	var raw map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(encoded, &raw))
+	assert.NotContains(t, raw, "user_handle")
+	assert.Contains(t, string(encoded), `"user_handle":"`+base64.StdEncoding.EncodeToString([]byte("handle-1"))+`"`)
+	assert.Contains(t, string(encoded), `"user_handle":"`+base64.StdEncoding.EncodeToString([]byte("handle-2"))+`"`)
+
+	var decoded CredentialsWebAuthnConfig
+	require.NoError(t, json.Unmarshal(encoded, &decoded))
+	assert.Equal(t, config, decoded)
+}
+
+func TestValidateWebAuthnUserHandle(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		handle  []byte
+		wantErr bool
+	}{
+		{name: "nil handle", handle: nil, wantErr: true},
+		{name: "empty handle", handle: []byte{}, wantErr: true},
+		{name: "one byte handle", handle: []byte("a")},
+		{name: "64 byte handle", handle: make([]byte, 64)},
+		{name: "65 byte handle", handle: make([]byte, 65), wantErr: true},
+	} {
+		t.Run("case="+tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := ValidateWebAuthnUserHandle(tc.handle)
+			if tc.wantErr {
+				assert.Error(t, err)
+			} else {
+				assert.NoError(t, err)
+			}
+			assert.Equal(t, tc.wantErr, (&CredentialWebAuthn{UserHandle: tc.handle}).ValidateUserHandle() != nil)
+		})
+	}
+
+	t.Run("case=config validation rejects any credential without a valid handle", func(t *testing.T) {
+		t.Parallel()
+		valid := &CredentialsWebAuthnConfig{Credentials: CredentialsWebAuthn{
+			{ID: []byte("cred-1"), UserHandle: []byte("handle-1")},
+			{ID: []byte("cred-2"), UserHandle: []byte("handle-2")},
+		}}
+		assert.NoError(t, valid.ValidateUserHandles())
+
+		invalid := &CredentialsWebAuthnConfig{Credentials: CredentialsWebAuthn{
+			{ID: []byte("cred-1"), UserHandle: []byte("handle-1")},
+			{ID: []byte("cred-2")},
+		}}
+		assert.Error(t, invalid.ValidateUserHandles())
+		_, err := invalid.UserHandleIdentifiers()
+		assert.Error(t, err)
+	})
+
+	t.Run("case=identifiers are the deduplicated sorted credential handles", func(t *testing.T) {
+		t.Parallel()
+		config := &CredentialsWebAuthnConfig{Credentials: CredentialsWebAuthn{
+			{ID: []byte("cred-1"), UserHandle: []byte("handle-b")},
+			{ID: []byte("cred-2"), UserHandle: []byte("handle-a")},
+			{ID: []byte("cred-3"), UserHandle: []byte("handle-b")},
+		}}
+		identifiers, err := config.UserHandleIdentifiers()
+		require.NoError(t, err)
+		assert.Equal(t, []string{"handle-a", "handle-b"}, identifiers)
+	})
+}
+
+func TestNewWebAuthnUserHandle(t *testing.T) {
+	t.Parallel()
+
+	seen := make(map[string]struct{}, 64)
+	for range 64 {
+		handle := NewWebAuthnUserHandle()
+		assert.Len(t, handle, 43)
+		decoded, err := base64.RawURLEncoding.DecodeString(string(handle))
+		require.NoError(t, err, "handle must be unpadded base64url: %q", handle)
+		assert.Len(t, decoded, 32)
+		assert.NoError(t, ValidateWebAuthnUserHandle(handle))
+		_, duplicate := seen[string(handle)]
+		assert.False(t, duplicate, "generated handles must be unique: %q", handle)
+		seen[string(handle)] = struct{}{}
+	}
 }

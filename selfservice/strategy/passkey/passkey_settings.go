@@ -34,7 +34,6 @@ import (
 	"github.com/ory/kratos/x"
 	"github.com/ory/kratos/x/webauthnx"
 	"github.com/ory/x/decoderx"
-	"github.com/ory/x/randx"
 	"github.com/ory/x/sqlcon"
 	"github.com/ory/x/sqlxx"
 )
@@ -93,7 +92,7 @@ func (s *Strategy) PopulateSettingsMethod(ctx context.Context, r *http.Request, 
 
 	user := &webauthnx.User{
 		Name:   identifier,
-		ID:     []byte(randx.MustString(64, randx.AlphaNum)),
+		ID:     identity.NewWebAuthnUserHandle(),
 		Config: s.d.Config().PasskeyConfig(ctx),
 	}
 	option, sessionData, err := web.BeginRegistration(user, append([]webauthn.RegistrationOption{webauthn.WithCredentialParameters(s.d.Config().PasskeyCredentialParameters(ctx))}, registrationOptions...)...)
@@ -289,11 +288,16 @@ func (s *Strategy) continueSettingsFlowRemove(ctx context.Context, w http.Respon
 	// existence and lockout checks observe the latest committed credentials,
 	// so concurrent enrollments or removals cannot lose each other's update
 	// through the whole-identity persist that follows.
+	// Identifier rows are synced to the exact set of the remaining
+	// credentials' user handles, so the removed credential's handle stops
+	// resolving. Removing the last credential deletes the row and its
+	// identifier rows outright.
 	if err := s.d.PrivilegedIdentityPool().UpdateCredentialsConfig(ctx, i.ID, s.ID(),
 		webauthnx.RemoveCredentialMutation(p.Remove, otherFirstFactor, false,
 			"You tried to remove a WebAuthn but you have no WebAuthn set up.",
 			"You tried to remove a passkey which does not exist."),
 		identity.WithCreateIfMissing(1),
+		identity.WithDerivedIdentifiers(derivePasskeyIdentifiers),
 	); err != nil {
 		return err
 	}
@@ -336,6 +340,10 @@ func (s *Strategy) continueSettingsFlowAdd(ctx context.Context, ctxUpdate *setti
 		return errors.WithStack(herodot.ErrInternalServerError().WithReasonf("Unable to get webAuthn config.").WithDebug(err.Error()))
 	}
 
+	if err := identity.ValidateWebAuthnUserHandle(webAuthnSess.UserID); err != nil {
+		return errors.WithStack(herodot.ErrInternalServerError().WithReasonf("Expected WebAuthN session data to contain a valid user handle.").WithDebug(err.Error()))
+	}
+
 	// Sessions begun before go-webauthn v0.18 carry no credential
 	// parameters; backfill the configured offer so in-flight ceremonies
 	// still verify against the algorithms that were offered.
@@ -351,10 +359,6 @@ func (s *Strategy) continueSettingsFlowAdd(ctx context.Context, ctxUpdate *setti
 		return errors.WithStack(webauthnx.ErrCreateCredential(err))
 	}
 
-	if len(webAuthnSess.UserID) == 0 {
-		return errors.WithStack(herodot.ErrInternalServerError().WithReasonf("Expected WebAuthN session data to contain a user ID"))
-	}
-
 	i, err := s.d.PrivilegedIdentityPool().GetIdentityConfidential(ctx, ctxUpdate.Session.IdentityID)
 	if err != nil {
 		return err
@@ -367,12 +371,11 @@ func (s *Strategy) continueSettingsFlowAdd(ctx context.Context, ctxUpdate *setti
 		return errors.WithStack(herodot.ErrInternalServerError().WithReasonf("Unable to decode identity credentials.").WithDebug(err.Error()))
 	}
 
-	credentialWebAuthn := identity.CredentialFromWebAuthn(credential, true)
+	credentialWebAuthn := identity.CredentialFromWebAuthn(credential, true, webAuthnSess.UserID)
 
 	// Validate the candidate identity before persisting anything. The
 	// authoritative duplicate check runs inside the locked mutation below,
 	// against the latest committed config.
-	cc.UserHandle = webAuthnSess.UserID
 	cc.Credentials = append(cc.Credentials, *credentialWebAuthn)
 	credentialsConfig, err := json.Marshal(cc)
 	if err != nil {
@@ -387,22 +390,14 @@ func (s *Strategy) continueSettingsFlowAdd(ctx context.Context, ctxUpdate *setti
 	// Persist through the locked credential-config update, creating the
 	// credential row under the identity-row lock on first enrollment.
 	// Concurrent enrollments serialize there instead of overwriting each
-	// other through the whole-identity persist. The user handle is merged
-	// into the identifier rows: earlier handles must keep resolving for the
-	// passkeys enrolled under them.
+	// other through the whole-identity persist. Identifier rows are synced
+	// to the exact set of the stored credentials' user handles: earlier
+	// handles keep resolving because their credentials remain stored, and
+	// no handle outlives its credential.
 	if err := s.d.PrivilegedIdentityPool().UpdateCredentialsConfig(ctx, i.ID, s.ID(),
-		webauthnx.AddCredentialMutation(*credentialWebAuthn, webAuthnSess.UserID, "#/"+node.PasskeySettingsRegister),
+		webauthnx.AddCredentialMutation(*credentialWebAuthn, "#/"+node.PasskeySettingsRegister),
 		identity.WithCreateIfMissing(1),
-		identity.WithMergedDerivedIdentifiers(func(newConfig []byte) ([]string, error) {
-			var stored identity.CredentialsWebAuthnConfig
-			if err := json.Unmarshal(newConfig, &stored); err != nil {
-				return nil, errors.WithStack(herodot.ErrInternalServerError().WithReasonf("Unable to decode identity credentials.").WithDebug(err.Error()))
-			}
-			if len(stored.UserHandle) == 0 {
-				return nil, errors.WithStack(herodot.ErrInternalServerError().WithReasonf("Expected the stored passkey config to contain a user handle."))
-			}
-			return []string{string(stored.UserHandle)}, nil
-		}),
+		identity.WithDerivedIdentifiers(derivePasskeyIdentifiers),
 	); err != nil {
 		return err
 	}
@@ -458,4 +453,23 @@ func (s *Strategy) handleSettingsError(ctx context.Context, w http.ResponseWrite
 	}
 
 	return err
+}
+
+// derivePasskeyIdentifiers derives the passkey identifier rows from the
+// post-mutation config: the exact set of user handles bound to the stored
+// credentials. It is pure, as UpdateCredentialsConfig may run it more than
+// once on database retries.
+func derivePasskeyIdentifiers(newConfig []byte) ([]string, error) {
+	if len(newConfig) == 0 {
+		return []string{}, nil
+	}
+	var stored identity.CredentialsWebAuthnConfig
+	if err := json.Unmarshal(newConfig, &stored); err != nil {
+		return nil, errors.WithStack(herodot.ErrInternalServerError().WithReasonf("Unable to decode identity credentials.").WithDebug(err.Error()))
+	}
+	identifiers, err := stored.UserHandleIdentifiers()
+	if err != nil {
+		return nil, errors.WithStack(herodot.ErrInternalServerError().WithReasonf("Expected every stored passkey credential to contain a valid user handle.").WithDebug(err.Error()))
+	}
+	return identifiers, nil
 }

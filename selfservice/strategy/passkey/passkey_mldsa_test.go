@@ -92,7 +92,7 @@ func virtualRegister(t *testing.T, web *webauthn.WebAuthn, u *virtualUser, credI
 		return nil, err
 	}
 	u.creds = append(u.creds, *cred)
-	return identity.CredentialFromWebAuthn(cred, true), nil
+	return identity.CredentialFromWebAuthn(cred, true, u.WebAuthnID()), nil
 }
 
 func virtualLogin(t *testing.T, web *webauthn.WebAuthn, u *virtualUser, credID []byte, sign func([]byte) []byte) {
@@ -142,6 +142,7 @@ func TestPasskeyMLDSAAndFallback(t *testing.T) {
 		stored, err := virtualRegister(t, web, u, []byte("mldsa-credential-id"), coseKey, offer)
 		require.NoError(t, err)
 		assert.Equal(t, int64(-48), stored.Algorithm)
+		assert.Equal(t, []byte("user-handle-1"), stored.UserHandle)
 		assert.Equal(t, "Passkey", stored.DisplayName)
 		virtualLogin(t, web, u, []byte("mldsa-credential-id"), func(msg []byte) []byte {
 			sig, err := priv.Sign(rand.Reader, msg, crypto.Hash(0))
@@ -163,6 +164,7 @@ func TestPasskeyMLDSAAndFallback(t *testing.T) {
 		stored, err := virtualRegister(t, web, u, []byte("es256-credential-id"), ecCOSE, offer)
 		require.NoError(t, err)
 		assert.Equal(t, int64(-7), stored.Algorithm)
+		assert.Equal(t, []byte("user-handle-1"), stored.UserHandle)
 		virtualLogin(t, web, u, []byte("es256-credential-id"), func(msg []byte) []byte {
 			h := sha256.Sum256(msg)
 			sig, err := ecdsa.SignASN1(rand.Reader, ecPriv, h[:])

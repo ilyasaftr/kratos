@@ -164,8 +164,12 @@ func (fix *fixture) createIdentityWithPasskey(t *testing.T, c identity.Credentia
 	var id identity.Identity
 	require.NoError(t, json.Unmarshal(loginSuccessIdentity, &id))
 
+	identifiers := c.Identifiers
+	if len(identifiers) == 0 {
+		identifiers = []string{"some-random-user-handle"}
+	}
 	id.SetCredentials(identity.CredentialsTypePasskey, identity.Credentials{
-		Identifiers: []string{"some-random-user-handle"},
+		Identifiers: identifiers,
 		Config:      c.Config,
 		Type:        identity.CredentialsTypePasskey,
 		Version:     c.Version,
@@ -389,8 +393,15 @@ func (fix *fixture) createIdentityAndReturnIdentifier(t *testing.T, conf []byte)
 			},
 		},
 	}
+	// Passkey identifiers are exactly the per-credential user handles, and
+	// handles are unique per identity, so derive them from the identifier.
+	passkeyIdentifiers := []string{"bar-handle-" + identifier, "foo-handle-" + identifier}
 	if conf == nil {
-		conf = []byte(`{"credentials":[{"id":"Zm9vZm9v","display_name":"foo"},{"id":"YmFyYmFy","display_name":"bar"}]}`)
+		conf = []byte(fmt.Sprintf(
+			`{"credentials":[{"id":"Zm9vZm9v","display_name":"foo","user_handle":%q},{"id":"YmFyYmFy","display_name":"bar","user_handle":%q}]}`,
+			base64.StdEncoding.EncodeToString([]byte(passkeyIdentifiers[1])),
+			base64.StdEncoding.EncodeToString([]byte(passkeyIdentifiers[0])),
+		))
 	}
 	require.NoError(t, fix.reg.PrivilegedIdentityPool().CreateIdentity(t.Context(), i))
 	i.Credentials = map[identity.CredentialsType]identity.Credentials{
@@ -400,8 +411,9 @@ func (fix *fixture) createIdentityAndReturnIdentifier(t *testing.T, conf []byte)
 			Config:      sqlxx.JSONRawMessage(`{"hashed_password":"` + string(p) + `"}`),
 		},
 		identity.CredentialsTypePasskey: {
-			Type:        identity.CredentialsTypePasskey,
-			Identifiers: []string{identifier},
+			Type: identity.CredentialsTypePasskey,
+			// Passkey identifiers are exactly the per-credential user handles.
+			Identifiers: passkeyIdentifiers,
 			Config:      conf,
 		},
 	}

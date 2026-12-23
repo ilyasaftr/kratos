@@ -399,7 +399,7 @@ func TestCompleteSettings(t *testing.T) {
 		credID, err := base64.RawURLEncoding.DecodeString(gjson.GetBytes(settingsFixtureSuccessResponse, "rawId").String())
 		require.NoError(t, err)
 		conf, err := json.Marshal(identity.CredentialsWebAuthnConfig{
-			Credentials: identity.CredentialsWebAuthn{{ID: credID, DisplayName: "existing passkey"}},
+			Credentials: identity.CredentialsWebAuthn{{ID: credID, UserHandle: []byte("existing-passkey-handle"), DisplayName: "existing passkey"}},
 		})
 		require.NoError(t, err)
 		confidential, err := fix.reg.PrivilegedIdentityPool().GetIdentityConfidential(t.Context(), id.ID)
@@ -508,7 +508,7 @@ func TestCompleteSettings(t *testing.T) {
 		run := func(t *testing.T, flowType string) {
 			id := fix.createIdentity(t)
 			id.DeleteCredentialsType(identity.CredentialsTypePassword)
-			conf := sqlxx.JSONRawMessage(`{"credentials":[{"id":"Zm9vZm9v","display_name":"foo","is_passwordless":true}]}`)
+			conf := sqlxx.JSONRawMessage(`{"credentials":[{"id":"Zm9vZm9v","display_name":"foo","is_passwordless":true,"user_handle":"Zm9vLWhhbmRsZQ=="}]}`)
 			id.UpsertCredentialsConfig(identity.CredentialsTypePasskey, conf, 0)
 			require.NoError(t, fix.reg.IdentityManager().Update(t.Context(), id, identity.ManagerAllowWriteProtectedTraits))
 
@@ -744,5 +744,34 @@ func TestPopulateSettingsMethod(t *testing.T) {
 			require.NoError(t, s.PopulateSettingsMethod(ctx, r, id, f))
 			toSnapshot(t, f.UI.Nodes, snapshotx.ExceptPaths("3.attributes.value"))
 		})
+	})
+
+	t.Run("case=stored user handle is absent from the settings nodes", func(t *testing.T) {
+		r, f, id := newFlowWithType(ctx, t, flow.TypeBrowser)
+		storedHandle := []byte("stored-secret-user-handle")
+		conf, err := json.Marshal(identity.CredentialsWebAuthnConfig{
+			Credentials: identity.CredentialsWebAuthn{{
+				ID:             []byte("stored-credential-id"),
+				PublicKey:      []byte("stored-public-key"),
+				UserHandle:     storedHandle,
+				DisplayName:    "Stored Passkey",
+				IsPasswordless: true,
+			}},
+		})
+		require.NoError(t, err)
+		id.SetCredentials(identity.CredentialsTypePasskey, identity.Credentials{
+			Type:        identity.CredentialsTypePasskey,
+			Identifiers: []string{string(storedHandle)},
+			Config:      sqlxx.JSONRawMessage(conf),
+		})
+
+		require.NoError(t, s.PopulateSettingsMethod(ctx, r, id, f))
+
+		nodes, err := json.Marshal(f.UI.Nodes)
+		require.NoError(t, err)
+		assert.NotContains(t, string(nodes), string(storedHandle))
+		assert.NotContains(t, string(nodes), base64.StdEncoding.EncodeToString(storedHandle))
+		assert.NotContains(t, string(nodes), base64.RawURLEncoding.EncodeToString(storedHandle))
+		assert.NotContains(t, string(nodes), "user_handle")
 	})
 }

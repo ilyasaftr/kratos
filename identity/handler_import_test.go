@@ -451,17 +451,20 @@ func TestImportPasskeyCredentials(t *testing.T) {
 	// Setup handler
 	h := &Handler{}
 
-	// Create test credentials
-	cred1 := CredentialWebAuthn{ID: []byte("cred1"), PublicKey: []byte("pk1")}
-	cred2 := CredentialWebAuthn{ID: []byte("cred2"), PublicKey: []byte("pk2")}
-	cred1Updated := CredentialWebAuthn{ID: []byte("cred1"), PublicKey: []byte("pk1-updated")}
-	cred3 := CredentialWebAuthn{ID: []byte("cred3"), PublicKey: []byte("pk3")}
+	// Each credential carries the user handle it was registered under.
+	// cred1 and cred2 share a handle, cred3 has its own.
+	cred1 := CredentialWebAuthn{ID: []byte("cred1"), PublicKey: []byte("pk1"), UserHandle: []byte("user1")}
+	cred2 := CredentialWebAuthn{ID: []byte("cred2"), PublicKey: []byte("pk2"), UserHandle: []byte("user1")}
+	cred1Updated := CredentialWebAuthn{ID: []byte("cred1"), PublicKey: []byte("pk1-updated"), UserHandle: []byte("existingUser")}
+	cred3 := CredentialWebAuthn{ID: []byte("cred3"), PublicKey: []byte("pk3"), UserHandle: []byte("existingUser")}
+	credNewHandle := CredentialWebAuthn{ID: []byte("cred2"), PublicKey: []byte("pk2"), UserHandle: []byte("newUser")}
+	existingCred1 := CredentialWebAuthn{ID: []byte("cred1"), PublicKey: []byte("pk1"), UserHandle: []byte("existingUser")}
+	existingCred2 := CredentialWebAuthn{ID: []byte("cred2"), PublicKey: []byte("pk2"), UserHandle: []byte("existingUser")}
 
 	testCases := []struct {
 		name          string
 		setupIdentity func() *Identity
 		credentials   CredentialsWebAuthn
-		userHandle    []byte
 		verify        func(t *testing.T, i *Identity)
 	}{
 		{
@@ -470,7 +473,6 @@ func TestImportPasskeyCredentials(t *testing.T) {
 				return &Identity{}
 			},
 			credentials: CredentialsWebAuthn{cred1, cred2},
-			userHandle:  []byte("user1"),
 			verify: func(t *testing.T, i *Identity) {
 				creds, ok := i.GetCredentials(CredentialsTypePasskey)
 				require.True(t, ok)
@@ -479,8 +481,10 @@ func TestImportPasskeyCredentials(t *testing.T) {
 				require.NoError(t, json.Unmarshal(creds.Config, &config))
 
 				assert.Len(t, config.Credentials, 2)
-				assert.Equal(t, []byte("user1"), config.UserHandle)
-				assert.Contains(t, creds.Identifiers, "user1")
+				assert.Equal(t, []byte("user1"), config.Credentials[0].UserHandle)
+				assert.Equal(t, []byte("user1"), config.Credentials[1].UserHandle)
+				// Identifiers are exactly the deduplicated credential handles.
+				assert.Equal(t, []string{"user1"}, creds.Identifiers)
 			},
 		},
 		{
@@ -493,15 +497,13 @@ func TestImportPasskeyCredentials(t *testing.T) {
 						Identifiers: []string{"existingUser"},
 					},
 					CredentialsWebAuthnConfig{
-						Credentials: CredentialsWebAuthn{cred1, cred2},
-						UserHandle:  []byte("existingUser"),
+						Credentials: CredentialsWebAuthn{existingCred1, existingCred2},
 					},
 				)
 				require.NoError(t, err)
 				return i
 			},
 			credentials: CredentialsWebAuthn{cred1Updated, cred3},
-			userHandle:  []byte{}, // Empty to test reusing existing
 			verify: func(t *testing.T, i *Identity) {
 				creds, ok := i.GetCredentials(CredentialsTypePasskey)
 				require.True(t, ok)
@@ -509,9 +511,13 @@ func TestImportPasskeyCredentials(t *testing.T) {
 				var config CredentialsWebAuthnConfig
 				require.NoError(t, json.Unmarshal(creds.Config, &config))
 
-				// Should have updated cred1, kept cred2, and added cred3
+				// Should have updated cred1, kept cred2, and added cred3,
+				// each keeping its own handle.
 				assert.Len(t, config.Credentials, 3)
-				assert.Equal(t, []byte("existingUser"), config.UserHandle)
+				for _, c := range config.Credentials {
+					assert.Equal(t, []byte("existingUser"), c.UserHandle)
+				}
+				assert.Equal(t, []string{"existingUser"}, creds.Identifiers)
 
 				// Find the updated credential
 				var found bool
@@ -545,15 +551,13 @@ func TestImportPasskeyCredentials(t *testing.T) {
 						Identifiers: []string{"existingUser"},
 					},
 					CredentialsWebAuthnConfig{
-						Credentials: CredentialsWebAuthn{cred1},
-						UserHandle:  []byte("existingUser"),
+						Credentials: CredentialsWebAuthn{existingCred1},
 					},
 				)
 				require.NoError(t, err)
 				return i
 			},
-			credentials: CredentialsWebAuthn{cred2},
-			userHandle:  []byte("newUser"),
+			credentials: CredentialsWebAuthn{credNewHandle},
 			verify: func(t *testing.T, i *Identity) {
 				creds, ok := i.GetCredentials(CredentialsTypePasskey)
 				require.True(t, ok)
@@ -561,11 +565,13 @@ func TestImportPasskeyCredentials(t *testing.T) {
 				var config CredentialsWebAuthnConfig
 				require.NoError(t, json.Unmarshal(creds.Config, &config))
 
-				assert.Equal(t, []byte("newUser"), config.UserHandle)
-				assert.Contains(t, creds.Identifiers, "existingUser")
-				assert.Contains(t, creds.Identifiers, "newUser")
-				assert.Len(t, creds.Identifiers, 2)
-				assert.Len(t, config.Credentials, 2)
+				// The existing credential keeps its handle; the imported
+				// credential brings its own. Identifiers are exactly the
+				// deduplicated handles of the stored credentials.
+				require.Len(t, config.Credentials, 2)
+				assert.Equal(t, []byte("existingUser"), config.Credentials[0].UserHandle)
+				assert.Equal(t, []byte("newUser"), config.Credentials[1].UserHandle)
+				assert.Equal(t, []string{"existingUser", "newUser"}, creds.Identifiers)
 			},
 		},
 	}
@@ -573,7 +579,7 @@ func TestImportPasskeyCredentials(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			i := tc.setupIdentity()
-			err := h.importPasskeyCredentials(ctx, i, tc.credentials, tc.userHandle)
+			err := h.importPasskeyCredentials(ctx, i, tc.credentials)
 			require.NoError(t, err)
 			tc.verify(t, i)
 			snapshotx.SnapshotT(t, i.Credentials)
@@ -597,9 +603,11 @@ func TestImportPasskeyCredentials(t *testing.T) {
 		assert.Contains(t, herr.Reason(), mustContain)
 	}
 
+	credWithoutHandle := CredentialWebAuthn{ID: []byte("cred-no-handle"), PublicKey: []byte("pk")}
+
 	t.Run("case=rejects import without user_handle on a new credential", func(t *testing.T) {
 		i := &Identity{}
-		err := h.importPasskeyCredentials(ctx, i, CredentialsWebAuthn{cred1}, nil)
+		err := h.importPasskeyCredentials(ctx, i, CredentialsWebAuthn{credWithoutHandle})
 		requireBadRequestReason(t, err, "user_handle")
 		_, ok := i.GetCredentials(CredentialsTypePasskey)
 		assert.False(t, ok, "no passkey credential should be persisted on the identity")
@@ -610,15 +618,46 @@ func TestImportPasskeyCredentials(t *testing.T) {
 		require.NoError(t, i.SetCredentialsWithConfig(
 			CredentialsTypePasskey,
 			Credentials{},
-			CredentialsWebAuthnConfig{Credentials: CredentialsWebAuthn{cred1}},
+			CredentialsWebAuthnConfig{Credentials: CredentialsWebAuthn{credWithoutHandle}},
 		))
-		err := h.importPasskeyCredentials(ctx, i, CredentialsWebAuthn{cred2}, nil)
+		err := h.importPasskeyCredentials(ctx, i, CredentialsWebAuthn{cred2})
 		requireBadRequestReason(t, err, "user_handle")
+	})
+
+	t.Run("case=rejects a config-level user_handle without per-credential handles", func(t *testing.T) {
+		// The handle used to live on the config. A payload that only sets
+		// it there must not be accepted or inherited by the credentials.
+		var creds IdentityWithCredentials
+		require.NoError(t, json.Unmarshal([]byte(`{
+			"passkey": {"config": {
+				"user_handle": "dXNlcjE=",
+				"credentials": [{"id": "Y3JlZDE=", "public_key": "cGsx"}]
+			}}
+		}`), &creds))
+
+		i := &Identity{}
+		err := h.importCredentials(ctx, i, &creds)
+		requireBadRequestReason(t, err, "user_handle")
+		_, ok := i.GetCredentials(CredentialsTypePasskey)
+		assert.False(t, ok, "no passkey credential should be persisted on the identity")
+	})
+
+	t.Run("case=identifiers are the deduplicated sorted credential handles", func(t *testing.T) {
+		i := &Identity{}
+		err := h.importPasskeyCredentials(ctx, i, CredentialsWebAuthn{
+			{ID: []byte("cred-b1"), PublicKey: []byte("pk"), UserHandle: []byte("handle-b")},
+			{ID: []byte("cred-a"), PublicKey: []byte("pk"), UserHandle: []byte("handle-a")},
+			{ID: []byte("cred-b2"), PublicKey: []byte("pk"), UserHandle: []byte("handle-b")},
+		})
+		require.NoError(t, err)
+		creds, ok := i.GetCredentials(CredentialsTypePasskey)
+		require.True(t, ok)
+		assert.Equal(t, []string{"handle-a", "handle-b"}, creds.Identifiers)
 	})
 
 	t.Run("case=rejects import without any credentials", func(t *testing.T) {
 		i := &Identity{}
-		err := h.importPasskeyCredentials(ctx, i, CredentialsWebAuthn{}, []byte("user1"))
+		err := h.importPasskeyCredentials(ctx, i, CredentialsWebAuthn{})
 		requireBadRequestReason(t, err, "credentials")
 	})
 }
@@ -630,17 +669,19 @@ func TestImportWebAuthnCredentials(t *testing.T) {
 	// Setup handler
 	h := &Handler{}
 
-	// Create test credentials
-	cred1 := CredentialWebAuthn{ID: []byte("cred1"), PublicKey: []byte("pk1")}
-	cred2 := CredentialWebAuthn{ID: []byte("cred2"), PublicKey: []byte("pk2")}
-	cred1Updated := CredentialWebAuthn{ID: []byte("cred1"), PublicKey: []byte("pk1-updated")}
-	cred3 := CredentialWebAuthn{ID: []byte("cred3"), PublicKey: []byte("pk3")}
+	// Each credential carries the user handle it was registered under.
+	cred1 := CredentialWebAuthn{ID: []byte("cred1"), PublicKey: []byte("pk1"), UserHandle: []byte("user1")}
+	cred2 := CredentialWebAuthn{ID: []byte("cred2"), PublicKey: []byte("pk2"), UserHandle: []byte("user1")}
+	cred1Updated := CredentialWebAuthn{ID: []byte("cred1"), PublicKey: []byte("pk1-updated"), UserHandle: []byte("existingUser")}
+	cred3 := CredentialWebAuthn{ID: []byte("cred3"), PublicKey: []byte("pk3"), UserHandle: []byte("existingUser")}
+	credNewHandle := CredentialWebAuthn{ID: []byte("cred2"), PublicKey: []byte("pk2"), UserHandle: []byte("newUser")}
+	existingCred1 := CredentialWebAuthn{ID: []byte("cred1"), PublicKey: []byte("pk1"), UserHandle: []byte("existingUser")}
+	existingCred2 := CredentialWebAuthn{ID: []byte("cred2"), PublicKey: []byte("pk2"), UserHandle: []byte("existingUser")}
 
 	testCases := []struct {
 		name          string
 		setupIdentity func() *Identity
 		credentials   CredentialsWebAuthn
-		userHandle    []byte
 		verify        func(t *testing.T, i *Identity)
 	}{
 		{
@@ -649,7 +690,6 @@ func TestImportWebAuthnCredentials(t *testing.T) {
 				return &Identity{}
 			},
 			credentials: CredentialsWebAuthn{cred1, cred2},
-			userHandle:  []byte("user1"),
 			verify: func(t *testing.T, i *Identity) {
 				creds, ok := i.GetCredentials(CredentialsTypeWebAuthn)
 				require.True(t, ok)
@@ -658,7 +698,8 @@ func TestImportWebAuthnCredentials(t *testing.T) {
 				require.NoError(t, json.Unmarshal(creds.Config, &config))
 
 				assert.Len(t, config.Credentials, 2)
-				assert.Equal(t, []byte("user1"), config.UserHandle)
+				assert.Equal(t, []byte("user1"), config.Credentials[0].UserHandle)
+				assert.Equal(t, []byte("user1"), config.Credentials[1].UserHandle)
 			},
 		},
 		{
@@ -669,15 +710,13 @@ func TestImportWebAuthnCredentials(t *testing.T) {
 					CredentialsTypeWebAuthn,
 					Credentials{},
 					CredentialsWebAuthnConfig{
-						Credentials: CredentialsWebAuthn{cred1, cred2},
-						UserHandle:  []byte("existingUser"),
+						Credentials: CredentialsWebAuthn{existingCred1, existingCred2},
 					},
 				)
 				require.NoError(t, err)
 				return i
 			},
 			credentials: CredentialsWebAuthn{cred1Updated, cred3},
-			userHandle:  []byte{}, // Empty to test reusing existing
 			verify: func(t *testing.T, i *Identity) {
 				creds, ok := i.GetCredentials(CredentialsTypeWebAuthn)
 				require.True(t, ok)
@@ -685,9 +724,12 @@ func TestImportWebAuthnCredentials(t *testing.T) {
 				var config CredentialsWebAuthnConfig
 				require.NoError(t, json.Unmarshal(creds.Config, &config))
 
-				// Should have updated cred1, kept cred2, and added cred3
+				// Should have updated cred1, kept cred2, and added cred3,
+				// each keeping its own handle.
 				assert.Len(t, config.Credentials, 3)
-				assert.Equal(t, []byte("existingUser"), config.UserHandle)
+				for _, c := range config.Credentials {
+					assert.Equal(t, []byte("existingUser"), c.UserHandle)
+				}
 
 				// Find the updated credential
 				var found bool
@@ -712,22 +754,20 @@ func TestImportWebAuthnCredentials(t *testing.T) {
 			},
 		},
 		{
-			name: "override existing user handle",
+			name: "second credential keeps its own user handle",
 			setupIdentity: func() *Identity {
 				i := &Identity{}
 				err := i.SetCredentialsWithConfig(
 					CredentialsTypeWebAuthn,
 					Credentials{},
 					CredentialsWebAuthnConfig{
-						Credentials: CredentialsWebAuthn{cred1},
-						UserHandle:  []byte("existingUser"),
+						Credentials: CredentialsWebAuthn{existingCred1},
 					},
 				)
 				require.NoError(t, err)
 				return i
 			},
-			credentials: CredentialsWebAuthn{cred2},
-			userHandle:  []byte("newUser"),
+			credentials: CredentialsWebAuthn{credNewHandle},
 			verify: func(t *testing.T, i *Identity) {
 				creds, ok := i.GetCredentials(CredentialsTypeWebAuthn)
 				require.True(t, ok)
@@ -735,8 +775,11 @@ func TestImportWebAuthnCredentials(t *testing.T) {
 				var config CredentialsWebAuthnConfig
 				require.NoError(t, json.Unmarshal(creds.Config, &config))
 
-				assert.Equal(t, []byte("newUser"), config.UserHandle)
-				assert.Len(t, config.Credentials, 2)
+				// Importing a credential with a different handle must not
+				// rewrite the existing credential's handle.
+				require.Len(t, config.Credentials, 2)
+				assert.Equal(t, []byte("existingUser"), config.Credentials[0].UserHandle)
+				assert.Equal(t, []byte("newUser"), config.Credentials[1].UserHandle)
 			},
 		},
 	}
@@ -744,12 +787,47 @@ func TestImportWebAuthnCredentials(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			i := tc.setupIdentity()
-			err := h.importWebAuthnCredentials(ctx, i, tc.credentials, tc.userHandle)
+			err := h.importWebAuthnCredentials(ctx, i, tc.credentials)
 			require.NoError(t, err)
 			tc.verify(t, i)
 			snapshotx.SnapshotT(t, i.Credentials)
 		})
 	}
+
+	requireBadRequestReason := func(t *testing.T, err error, mustContain string) {
+		t.Helper()
+		require.Error(t, err)
+		var herr *herodot.DefaultError
+		require.True(t, errors.As(err, &herr), "expected a *herodot.DefaultError, got %T: %v", err, err)
+		assert.Equal(t, herodot.ErrBadRequest().StatusCode(), herr.StatusCode())
+		assert.Contains(t, herr.Reason(), mustContain)
+	}
+
+	t.Run("case=rejects import without user_handle on a new credential", func(t *testing.T) {
+		i := &Identity{}
+		err := h.importWebAuthnCredentials(ctx, i, CredentialsWebAuthn{
+			{ID: []byte("cred-no-handle"), PublicKey: []byte("pk")},
+		})
+		requireBadRequestReason(t, err, "user_handle")
+		_, ok := i.GetCredentials(CredentialsTypeWebAuthn)
+		assert.False(t, ok, "no webauthn credential should be persisted on the identity")
+	})
+
+	t.Run("case=rejects a config-level user_handle without per-credential handles", func(t *testing.T) {
+		var creds IdentityWithCredentials
+		require.NoError(t, json.Unmarshal([]byte(`{
+			"webauthn": {"config": {
+				"user_handle": "dXNlcjE=",
+				"credentials": [{"id": "Y3JlZDE=", "public_key": "cGsx"}]
+			}}
+		}`), &creds))
+
+		i := &Identity{}
+		err := h.importCredentials(ctx, i, &creds)
+		requireBadRequestReason(t, err, "user_handle")
+		_, ok := i.GetCredentials(CredentialsTypeWebAuthn)
+		assert.False(t, ok, "no webauthn credential should be persisted on the identity")
+	})
 }
 
 func TestImportTOTPCredentials(t *testing.T) {

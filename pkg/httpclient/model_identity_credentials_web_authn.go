@@ -21,16 +21,18 @@ var _ MappedNullable = &IdentityCredentialsWebAuthn{}
 
 // IdentityCredentialsWebAuthn struct for IdentityCredentialsWebAuthn
 type IdentityCredentialsWebAuthn struct {
-	AddedAt              *time.Time                                `json:"added_at,omitempty"`
-	Attestation          *IdentityCredentialsWebAuthnAttestation   `json:"attestation,omitempty"`
-	AttestationType      *string                                   `json:"attestation_type,omitempty"`
-	Authenticator        *IdentityCredentialsWebAuthnAuthenticator `json:"authenticator,omitempty"`
-	DisplayName          *string                                   `json:"display_name,omitempty"`
-	Flags                *IdentityCredentialsWebAuthnFlags         `json:"flags,omitempty"`
-	Id                   []int32                                   `json:"id,omitempty"`
-	IsPasswordless       *bool                                     `json:"is_passwordless,omitempty"`
-	PublicKey            []int32                                   `json:"public_key,omitempty"`
-	Transport            []string                                  `json:"transport,omitempty"`
+	AddedAt         *time.Time                                `json:"added_at,omitempty"`
+	Attestation     *IdentityCredentialsWebAuthnAttestation   `json:"attestation,omitempty"`
+	AttestationType *string                                   `json:"attestation_type,omitempty"`
+	Authenticator   *IdentityCredentialsWebAuthnAuthenticator `json:"authenticator,omitempty"`
+	DisplayName     *string                                   `json:"display_name,omitempty"`
+	Flags           *IdentityCredentialsWebAuthnFlags         `json:"flags,omitempty"`
+	Id              []int32                                   `json:"id,omitempty"`
+	IsPasswordless  *bool                                     `json:"is_passwordless,omitempty"`
+	PublicKey       []int32                                   `json:"public_key,omitempty"`
+	Transport       []string                                  `json:"transport,omitempty"`
+	// UserHandle is the opaque WebAuthn user handle this credential was registered under, bound at registration and never rewritten. It is the single source of truth for the credential's handle. Admin APIs may expose it (like public_key) for import/export fidelity; self-service, settings, and whoami responses must not.
+	UserHandle           []int32 `json:"user_handle,omitempty"`
 	AdditionalProperties map[string]interface{}
 }
 
@@ -373,6 +375,38 @@ func (o *IdentityCredentialsWebAuthn) SetTransport(v []string) {
 	o.Transport = v
 }
 
+// GetUserHandle returns the UserHandle field value if set, zero value otherwise.
+func (o *IdentityCredentialsWebAuthn) GetUserHandle() []int32 {
+	if o == nil || IsNil(o.UserHandle) {
+		var ret []int32
+		return ret
+	}
+	return o.UserHandle
+}
+
+// GetUserHandleOk returns a tuple with the UserHandle field value if set, nil otherwise
+// and a boolean to check if the value has been set.
+func (o *IdentityCredentialsWebAuthn) GetUserHandleOk() ([]int32, bool) {
+	if o == nil || IsNil(o.UserHandle) {
+		return nil, false
+	}
+	return o.UserHandle, true
+}
+
+// HasUserHandle returns a boolean if a field has been set.
+func (o *IdentityCredentialsWebAuthn) HasUserHandle() bool {
+	if o != nil && !IsNil(o.UserHandle) {
+		return true
+	}
+
+	return false
+}
+
+// SetUserHandle gets a reference to the given []int32 and assigns it to the UserHandle field.
+func (o *IdentityCredentialsWebAuthn) SetUserHandle(v []int32) {
+	o.UserHandle = v
+}
+
 func (o IdentityCredentialsWebAuthn) MarshalJSON() ([]byte, error) {
 	toSerialize, err := o.ToMap()
 	if err != nil {
@@ -413,6 +447,9 @@ func (o IdentityCredentialsWebAuthn) ToMap() (map[string]interface{}, error) {
 	if !IsNil(o.Transport) {
 		toSerialize["transport"] = o.Transport
 	}
+	if !IsNil(o.UserHandle) {
+		toSerialize["user_handle"] = o.UserHandle
+	}
 
 	for key, value := range o.AdditionalProperties {
 		toSerialize[key] = value
@@ -445,6 +482,7 @@ func (o *IdentityCredentialsWebAuthn) UnmarshalJSON(data []byte) (err error) {
 		delete(additionalProperties, "is_passwordless")
 		delete(additionalProperties, "public_key")
 		delete(additionalProperties, "transport")
+		delete(additionalProperties, "user_handle")
 		o.AdditionalProperties = additionalProperties
 	}
 

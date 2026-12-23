@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 
 	"github.com/ory/kratos/driver"
 	"github.com/ory/kratos/driver/config"
@@ -542,6 +544,73 @@ func createIdentity(t *testing.T, ctx context.Context, reg driver.Registry, id u
 
 	require.NoError(t, reg.IdentityManager().Create(ctx, i))
 	return i
+}
+
+// TestLoginUserHandleBinding proves the assertion is bound to the stored
+// credential it claims to be: the user handle echoed by the authenticator
+// must match the handle bound to that credential at registration, not just
+// resolve to some credential of the same identity.
+func TestLoginUserHandleBinding(t *testing.T) {
+	t.Parallel()
+	fix := newLoginFixture(t)
+	fix.conf.MustSet(t.Context(), config.ViperKeySessionWhoAmIAAL, "aal1")
+
+	submit := func(t *testing.T, response []byte) (string, *http.Response) {
+		t.Helper()
+		body, res, _ := fix.submitWebAuthnLoginWithClient(t, true, loginPasswordlessContext,
+			testhelpers.NewClientWithCookies(t), func(values url.Values) {
+				values.Set(node.PasskeyLogin, string(response))
+			}, testhelpers.InitFlowWithAAL(identity.AuthenticatorAssuranceLevel1))
+		return body, res
+	}
+
+	t.Run("case=assertion handle of another credential of the same identity is rejected", func(t *testing.T) {
+		// The replayed assertion is for the fixture credential and echoes
+		// "some-random-user-handle". Store that credential under a
+		// different handle, and a second credential under the echoed
+		// handle, so the identity resolves but the credential binding
+		// does not match.
+		var conf identity.CredentialsWebAuthnConfig
+		require.NoError(t, json.Unmarshal(loginPasswordlessCredentials, &conf))
+		require.Len(t, conf.Credentials, 1)
+		conf.Credentials[0].UserHandle = []byte("other-credential-handle")
+		conf.Credentials = append(conf.Credentials, identity.CredentialWebAuthn{
+			ID:             []byte("other-credential-id"),
+			PublicKey:      []byte("other-public-key"),
+			UserHandle:     []byte("some-random-user-handle"),
+			IsPasswordless: true,
+		})
+		encoded, err := json.Marshal(conf)
+		require.NoError(t, err)
+
+		fix.createIdentityWithPasskey(t, identity.Credentials{
+			Identifiers: []string{"other-credential-handle", "some-random-user-handle"},
+			Config:      encoded,
+			Version:     1,
+		})
+
+		body, res := submit(t, loginPasswordlessResponse)
+		assert.Equal(t, http.StatusBadRequest, res.StatusCode, "%s", body)
+		assert.False(t, gjson.Get(body, "session.active").Bool(), "%s", body)
+		assert.NotEmpty(t, gjson.Get(body, "ui.messages.0.text").String(), "%s", body)
+	})
+
+	t.Run("case=unknown assertion handle is rejected", func(t *testing.T) {
+		fix.createIdentityWithPasskey(t, identity.Credentials{
+			Config:  loginPasswordlessCredentials,
+			Version: 1,
+		})
+
+		response, err := sjson.SetBytes(loginPasswordlessResponse, "response.userHandle",
+			base64.RawURLEncoding.EncodeToString([]byte("unknown-user-handle")))
+		require.NoError(t, err)
+
+		body, res := submit(t, response)
+		assert.Equal(t, http.StatusBadRequest, res.StatusCode, "%s", body)
+		assert.False(t, gjson.Get(body, "session.active").Bool(), "%s", body)
+		assert.Equal(t, text.NewErrorValidationSuchNoWebAuthnUser().Text,
+			gjson.Get(body, "ui.messages.0.text").String(), "%s", body)
+	})
 }
 
 func TestFormHydration(t *testing.T) {
