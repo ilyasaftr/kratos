@@ -74,10 +74,10 @@ func (l *Logger) HTTPHeadersRedacted(h http.Header) map[string]any {
 	headers := map[string]any{}
 
 	for key, value := range h {
-		switch keyLower := strings.ToLower(key); keyLower {
-		case "authorization", "cookie", "set-cookie", "x-session-token":
+		switch keyLower := strings.ToLower(key); {
+		case isSensitiveHeader(keyLower):
 			headers[keyLower] = maybeRedactWith(value, leakSensitive, redactionText)
-		case "location":
+		case keyLower == "location":
 			locationURL, err := url.Parse(h.Get("Location"))
 			if err != nil {
 				headers[keyLower] = maybeRedactWith(value, leakSensitive, redactionText)
@@ -100,6 +100,27 @@ func (l *Logger) HTTPHeadersRedacted(h http.Header) map[string]any {
 	}
 
 	return headers
+}
+
+// sensitiveHeaderSubstrings match header names that carry credentials by
+// convention. Outgoing webhook requests authenticate with operator-chosen
+// header names (for example X-Webhook-Secret or X-API-Key for an api_key
+// auth config), so an exact-name allowlist cannot cover them: the dispatch
+// log printed those values in plaintext even with leak_sensitive_values
+// disabled. Matching on the name keeps the default safe for any such
+// header without needing per-deployment configuration.
+var sensitiveHeaderSubstrings = []string{
+	"secret", "api-key", "apikey", "token", "password", "passwd",
+	"credential", "authorization", "cookie",
+}
+
+func isSensitiveHeader(keyLower string) bool {
+	for _, s := range sensitiveHeaderSubstrings {
+		if strings.Contains(keyLower, s) {
+			return true
+		}
+	}
+	return false
 }
 
 func (l *Logger) WithRequest(r *http.Request) *Logger {
