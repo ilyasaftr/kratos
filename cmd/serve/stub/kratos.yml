@@ -60,6 +60,8 @@ log:
 secrets:
   cookie:
     - PLEASE-CHANGE-ME-I-AM-VERY-INSECURE
+  default:
+    - e2e-default-secret-0123456789-abcdefghijklmnopqrstuvwxyz-0123456789
   pagination:
     - "test pagination secret"
   cipher:
