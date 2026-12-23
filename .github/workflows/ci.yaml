@@ -199,7 +199,8 @@ jobs:
 
   test-e2e-playwright:
     name: Run Playwright end-to-end tests
-    runs-on: ubuntu-latest
+    # Playwright 1.56 does not support the ubuntu26.04 runner image.
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:18
