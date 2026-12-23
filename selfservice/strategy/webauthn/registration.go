@@ -170,7 +170,7 @@ func (s *Strategy) Register(_ http.ResponseWriter, r *http.Request, regFlow *reg
 			s.d.Logger().WithError(err).WithField("error_devinfo", devErr.DevInfo).Error("Failed to create WebAuthn credential")
 		}
 		return s.handleRegistrationError(r, regFlow, p, errors.WithStack(
-			herodot.ErrInternalServerError().WithReasonf("Unable to create WebAuthn credential: %s", err)))
+			webauthnx.ErrCreateCredential(err)))
 	}
 
 	credentialWebAuthn := identity.CredentialFromWebAuthn(credential, true)

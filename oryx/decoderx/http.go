@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -26,6 +27,8 @@ import (
 
 	"github.com/ory/x/httpx"
 	"github.com/ory/x/jsonschemax"
+
+	"google.golang.org/grpc/codes"
 )
 
 type (
@@ -280,6 +283,24 @@ func Decode(r *http.Request, destination any, opts ...HTTPDecoderOption) error {
 	return errors.WithStack(herodot.ErrInternalServerError().WithReasonf("Unable to determine decoder for content type: %s", r.Header.Get("Content-Type")))
 }
 
+// errBodyTooLarge is returned when the request body exceeds the server's
+// size limit (http.MaxBytesHandler). It is a clean 413: the client caused
+// it, and the internal read error must not leak into the response.
+func errBodyTooLarge() error {
+	return errors.WithStack(&herodot.DefaultError{
+		CodeField:     http.StatusRequestEntityTooLarge,
+		StatusField:   http.StatusText(http.StatusRequestEntityTooLarge),
+		ErrorField:    "The request body is too large",
+		ReasonField:   "The request body exceeds the maximum allowed size.",
+		GRPCCodeField: codes.ResourceExhausted,
+	})
+}
+
+func isBodyTooLarge(err error) bool {
+	var maxBytesErr *http.MaxBytesError
+	return stderrors.As(err, &maxBytesErr)
+}
+
 func requestBody(r *http.Request, o *httpDecoderOptions) (reader io.ReadCloser, err error) {
 	if strings.ToUpper(r.Method) == "GET" {
 		return io.NopCloser(bytes.NewBufferString(r.URL.Query().Encode())), nil
@@ -291,6 +312,9 @@ func requestBody(r *http.Request, o *httpDecoderOptions) (reader io.ReadCloser, 
 
 	bodyBytes, err := io.ReadAll(r.Body)
 	if err != nil {
+		if isBodyTooLarge(err) {
+			return nil, errBodyTooLarge()
+		}
 		return nil, errors.Wrapf(err, "unable to read body")
 	}
 
@@ -317,6 +341,9 @@ func decodeJSONForm(r *http.Request, destination interface{}, o *httpDecoderOpti
 
 	var interim json.RawMessage
 	if err := json.NewDecoder(reader).Decode(&interim); err != nil {
+		if isBodyTooLarge(err) {
+			return errBodyTooLarge()
+		}
 		return errors.WithStack(herodot.ErrBadRequest().WithError(err.Error()).WithReason("Unable to decode form as JSON."))
 	}
 
@@ -365,6 +392,9 @@ func decodeForm(r *http.Request, destination interface{}, o *httpDecoderOptions)
 	}()
 
 	if err := r.ParseForm(); err != nil {
+		if isBodyTooLarge(err) {
+			return errBodyTooLarge()
+		}
 		return errors.WithStack(herodot.ErrBadRequest().WithReasonf("Unable to decode HTTP %s form body: %s", strings.ToUpper(r.Method), err).WithDebug(err.Error()))
 	}
 
@@ -542,6 +572,9 @@ func decodeJSON(r *http.Request, destination interface{}, o *httpDecoderOptions)
 
 	raw, err := io.ReadAll(reader)
 	if err != nil {
+		if isBodyTooLarge(err) {
+			return errBodyTooLarge()
+		}
 		return errors.WithStack(herodot.ErrBadRequest().WithReasonf("Unable to read HTTP POST body: %s", err))
 	}
 

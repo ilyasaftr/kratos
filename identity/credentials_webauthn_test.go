@@ -128,6 +128,27 @@ func TestUpdateFromLogin(t *testing.T) {
 		assert.EqualValues(t, 5, c[0].Authenticator.SignCount)
 	})
 
+	t.Run("case=advancing counter clears a sticky clone warning", func(t *testing.T) {
+		// Regression: a regressed counter sets CloneWarning, then later
+		// assertions with an advancing counter never cleared it because
+		// go-webauthn copies the stored warning onto the validated
+		// credential. UpdateFromLogin must clear it on advance.
+		c := newCreds(10)
+		assert.True(t, c.UpdateFromLogin(validated([]byte("cred-1"), 10, true)))
+		assert.True(t, c[0].Authenticator.CloneWarning)
+
+		assert.True(t, c.UpdateFromLogin(validated([]byte("cred-1"), 11, true)))
+		assert.False(t, c[0].Authenticator.CloneWarning)
+		assert.EqualValues(t, 11, c[0].Authenticator.SignCount)
+	})
+
+	t.Run("case=non-advancing counter keeps the clone warning", func(t *testing.T) {
+		c := newCreds(10)
+		c[0].Authenticator.CloneWarning = true
+		assert.False(t, c.UpdateFromLogin(validated([]byte("cred-1"), 10, true)))
+		assert.True(t, c[0].Authenticator.CloneWarning)
+	})
+
 	// withBackup builds a stored credential that carries backup flags.
 	withBackup := func(signCount uint32, backupState bool) CredentialsWebAuthn {
 		return CredentialsWebAuthn{{
