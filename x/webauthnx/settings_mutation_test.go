@@ -1,0 +1,153 @@
+// Copyright © 2026 Ory Corp
+// SPDX-License-Identifier: Apache-2.0
+
+package webauthnx_test
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/ory/herodot"
+	"github.com/ory/kratos/identity"
+	"github.com/ory/kratos/x/webauthnx"
+)
+
+func configWith(t *testing.T, creds ...identity.CredentialWebAuthn) []byte {
+	t.Helper()
+	encoded, err := json.Marshal(identity.CredentialsWebAuthnConfig{
+		Credentials: creds,
+		UserHandle:  []byte("handle"),
+	})
+	require.NoError(t, err)
+	return encoded
+}
+
+func decode(t *testing.T, encoded []byte) identity.CredentialsWebAuthnConfig {
+	t.Helper()
+	var cc identity.CredentialsWebAuthnConfig
+	require.NoError(t, json.Unmarshal(encoded, &cc))
+	return cc
+}
+
+func TestAddCredentialMutation(t *testing.T) {
+	t.Parallel()
+
+	credA := identity.CredentialWebAuthn{ID: []byte("cred-a"), IsPasswordless: true}
+	credB := identity.CredentialWebAuthn{ID: []byte("cred-b"), IsPasswordless: true}
+
+	t.Run("case=adds to an empty config on first enrollment", func(t *testing.T) {
+		t.Parallel()
+		out, err := webauthnx.AddCredentialMutation(credA, []byte("handle-a"), "#/register")([]byte("{}"))
+		require.NoError(t, err)
+		cc := decode(t, out)
+		require.Len(t, cc.Credentials, 1)
+		assert.Equal(t, credA.ID, cc.Credentials[0].ID)
+		assert.Equal(t, []byte("handle-a"), cc.UserHandle)
+	})
+
+	t.Run("case=appends without losing existing credentials", func(t *testing.T) {
+		t.Parallel()
+		out, err := webauthnx.AddCredentialMutation(credB, []byte("handle-b"), "#/register")(configWith(t, credA))
+		require.NoError(t, err)
+		cc := decode(t, out)
+		require.Len(t, cc.Credentials, 2)
+		assert.Equal(t, credA.ID, cc.Credentials[0].ID)
+		assert.Equal(t, credB.ID, cc.Credentials[1].ID)
+	})
+
+	t.Run("case=rejects a credential that is already registered", func(t *testing.T) {
+		t.Parallel()
+		_, err := webauthnx.AddCredentialMutation(credA, []byte("handle-a"), "#/register")(configWith(t, credA, credB))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "already registered")
+	})
+}
+
+func TestRemoveCredentialMutation(t *testing.T) {
+	t.Parallel()
+
+	passkeyA := identity.CredentialWebAuthn{ID: []byte("cred-a"), IsPasswordless: true}
+	passkeyB := identity.CredentialWebAuthn{ID: []byte("cred-b"), IsPasswordless: true}
+	mfaKey := identity.CredentialWebAuthn{ID: []byte("cred-mfa"), IsPasswordless: false}
+	remove := func(id []byte, other int, passwordlessOnly bool) func([]byte) ([]byte, error) {
+		return webauthnx.RemoveCredentialMutation(fmt.Sprintf("%x", id), other, passwordlessOnly, "not set up", "does not exist")
+	}
+
+	t.Run("case=removes one of two passkeys", func(t *testing.T) {
+		t.Parallel()
+		out, err := remove(passkeyA.ID, 0, false)(configWith(t, passkeyA, passkeyB))
+		require.NoError(t, err)
+		cc := decode(t, out)
+		require.Len(t, cc.Credentials, 1)
+		assert.Equal(t, passkeyB.ID, cc.Credentials[0].ID)
+	})
+
+	t.Run("case=removing the last passkey deletes the config when another factor remains", func(t *testing.T) {
+		t.Parallel()
+		out, err := remove(passkeyA.ID, 1, false)(configWith(t, passkeyA))
+		require.NoError(t, err)
+		assert.Nil(t, out, "a nil config deletes the credential row")
+	})
+
+	t.Run("case=refuses to remove the last first-factor passkey", func(t *testing.T) {
+		t.Parallel()
+		_, err := remove(passkeyA.ID, 0, false)(configWith(t, passkeyA))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "lock you out")
+	})
+
+	t.Run("case=second concurrent removal observes the lockout", func(t *testing.T) {
+		t.Parallel()
+		// First removal of two passkeys succeeds; applying the second
+		// removal to its result must be rejected, not lose the update.
+		afterFirst, err := remove(passkeyA.ID, 0, false)(configWith(t, passkeyA, passkeyB))
+		require.NoError(t, err)
+		_, err = remove(passkeyB.ID, 0, false)(afterFirst)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "lock you out")
+	})
+
+	t.Run("case=webauthn MFA key can always be removed", func(t *testing.T) {
+		t.Parallel()
+		out, err := remove(mfaKey.ID, 0, true)(configWith(t, mfaKey))
+		require.NoError(t, err)
+		assert.Nil(t, out)
+	})
+
+	t.Run("case=webauthn passwordless key counts only passwordless credentials", func(t *testing.T) {
+		t.Parallel()
+		// An MFA key does not keep the user able to sign in, so removing
+		// the only passwordless key is refused even though a credential
+		// would remain.
+		_, err := remove(passkeyA.ID, 0, true)(configWith(t, passkeyA, mfaKey))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "lock you out")
+
+		out, err := remove(passkeyA.ID, 1, true)(configWith(t, passkeyA, mfaKey))
+		require.NoError(t, err)
+		assert.Len(t, decode(t, out).Credentials, 1)
+	})
+
+	t.Run("case=unknown credential and empty config are bad requests", func(t *testing.T) {
+		t.Parallel()
+		requireBadRequest := func(err error, reason string) {
+			t.Helper()
+			require.Error(t, err)
+			var herr *herodot.DefaultError
+			require.True(t, errors.As(err, &herr), "expected a *herodot.DefaultError, got %T: %v", err, err)
+			assert.Equal(t, herodot.ErrBadRequest().StatusCode(), herr.StatusCode())
+			assert.Contains(t, herr.Reason(), reason)
+		}
+
+		_, err := remove([]byte("nope"), 1, false)(configWith(t, passkeyA))
+		requireBadRequest(err, "does not exist")
+
+		_, err = remove(passkeyA.ID, 1, false)([]byte("{}"))
+		requireBadRequest(err, "not set up")
+	})
+}

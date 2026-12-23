@@ -4,11 +4,9 @@
 package passkey
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"strings"
 
@@ -282,49 +280,37 @@ func (s *Strategy) continueSettingsFlowRemove(ctx context.Context, w http.Respon
 		return err
 	}
 
-	cred, ok := i.GetCredentials(s.ID())
-	if !ok {
-		return errors.WithStack(herodot.ErrBadRequest().WithReasonf("You tried to remove a WebAuthn but you have no WebAuthn set up."))
-	}
-
-	var cc identity.CredentialsWebAuthnConfig
-	if err := json.Unmarshal(cred.Config, &cc); err != nil {
-		return errors.WithStack(herodot.ErrInternalServerError().WithReasonf("Unable to decode identity credentials.").WithDebug(err.Error()))
-	}
-
-	updated := make([]identity.CredentialWebAuthn, 0)
-	for k, cred := range cc.Credentials {
-		if fmt.Sprintf("%x", cred.ID) != p.Remove {
-			updated = append(updated, cc.Credentials[k])
-		}
-	}
-
-	if len(updated) == len(cc.Credentials) {
-		return errors.WithStack(herodot.ErrBadRequest().WithReasonf("You tried to remove a passkey which does not exist."))
-	}
-
-	count, err := s.d.IdentityManager().CountActiveFirstFactorCredentials(ctx, i)
+	otherFirstFactor, err := webauthnx.CountOtherFirstFactorCredentials(ctx, s.d.IdentityManager(), i, s.ID())
 	if err != nil {
 		return err
 	}
 
-	if count < 2 {
-		return s.handleSettingsError(ctx, w, r, ctxUpdate, p, errors.WithStack(webauthnx.ErrNotEnoughCredentials()))
+	// The removal runs as a locked read-modify-write of the passkey config:
+	// existence and lockout checks observe the latest committed credentials,
+	// so concurrent enrollments or removals cannot lose each other's update
+	// through the whole-identity persist that follows.
+	if err := s.d.PrivilegedIdentityPool().UpdateCredentialsConfig(ctx, i.ID, s.ID(),
+		webauthnx.RemoveCredentialMutation(p.Remove, otherFirstFactor, false,
+			"You tried to remove a WebAuthn but you have no WebAuthn set up.",
+			"You tried to remove a passkey which does not exist."),
+		identity.WithCreateIfMissing(1),
+	); err != nil {
+		return err
 	}
 
-	if len(updated) == 0 {
-		i.DeleteCredentialsType(identity.CredentialsTypePasskey)
-		ctxUpdate.UpdateIdentity(i)
-		return nil
-	}
+	return s.updateContextWithReloadedIdentity(ctx, ctxUpdate)
+}
 
-	cc.Credentials = updated
-	cred.Config, err = json.Marshal(cc)
+// updateContextWithReloadedIdentity reloads the identity after the locked
+// credential-config write and hands it to the post-settings persist with the
+// passkey credential excluded, so that persist cannot clobber the locked
+// write (or a concurrent one) with its stale snapshot.
+func (s *Strategy) updateContextWithReloadedIdentity(ctx context.Context, ctxUpdate *settings.UpdateContext) error {
+	i, err := s.d.PrivilegedIdentityPool().GetIdentityConfidential(ctx, ctxUpdate.Session.IdentityID)
 	if err != nil {
-		return errors.WithStack(herodot.ErrInternalServerError().WithReasonf("Unable to encode identity credentials.").WithDebug(err.Error()))
+		return err
 	}
-
-	i.SetCredentials(s.ID(), *cred)
+	ctxUpdate.ExcludeCredentialTypesFromUpdate(s.ID())
 	ctxUpdate.UpdateIdentity(i)
 	return nil
 }
@@ -365,6 +351,10 @@ func (s *Strategy) continueSettingsFlowAdd(ctx context.Context, ctxUpdate *setti
 		return errors.WithStack(webauthnx.ErrCreateCredential(err))
 	}
 
+	if len(webAuthnSess.UserID) == 0 {
+		return errors.WithStack(herodot.ErrInternalServerError().WithReasonf("Expected WebAuthN session data to contain a user ID"))
+	}
+
 	i, err := s.d.PrivilegedIdentityPool().GetIdentityConfidential(ctx, ctxUpdate.Session.IdentityID)
 	if err != nil {
 		return err
@@ -377,13 +367,11 @@ func (s *Strategy) continueSettingsFlowAdd(ctx context.Context, ctxUpdate *setti
 		return errors.WithStack(herodot.ErrInternalServerError().WithReasonf("Unable to decode identity credentials.").WithDebug(err.Error()))
 	}
 
-	for k := range cc.Credentials {
-		if bytes.Equal(cc.Credentials[k].ID, credential.ID) {
-			return errors.WithStack(webauthnx.ErrCredentialAlreadyRegistered("#/" + node.PasskeySettingsRegister))
-		}
-	}
-
 	credentialWebAuthn := identity.CredentialFromWebAuthn(credential, true)
+
+	// Validate the candidate identity before persisting anything. The
+	// authoritative duplicate check runs inside the locked mutation below,
+	// against the latest committed config.
 	cc.UserHandle = webAuthnSess.UserID
 	cc.Credentials = append(cc.Credentials, *credentialWebAuthn)
 	credentialsConfig, err := json.Marshal(cc)
@@ -393,6 +381,29 @@ func (s *Strategy) continueSettingsFlowAdd(ctx context.Context, ctxUpdate *setti
 
 	i.UpsertCredentialsConfig(s.ID(), credentialsConfig, 1, identity.WithAdditionalIdentifier(string(webAuthnSess.UserID)))
 	if err := s.validateCredentials(ctx, i); err != nil {
+		return err
+	}
+
+	// Persist through the locked credential-config update, creating the
+	// credential row under the identity-row lock on first enrollment.
+	// Concurrent enrollments serialize there instead of overwriting each
+	// other through the whole-identity persist. The user handle is merged
+	// into the identifier rows: earlier handles must keep resolving for the
+	// passkeys enrolled under them.
+	if err := s.d.PrivilegedIdentityPool().UpdateCredentialsConfig(ctx, i.ID, s.ID(),
+		webauthnx.AddCredentialMutation(*credentialWebAuthn, webAuthnSess.UserID, "#/"+node.PasskeySettingsRegister),
+		identity.WithCreateIfMissing(1),
+		identity.WithMergedDerivedIdentifiers(func(newConfig []byte) ([]string, error) {
+			var stored identity.CredentialsWebAuthnConfig
+			if err := json.Unmarshal(newConfig, &stored); err != nil {
+				return nil, errors.WithStack(herodot.ErrInternalServerError().WithReasonf("Unable to decode identity credentials.").WithDebug(err.Error()))
+			}
+			if len(stored.UserHandle) == 0 {
+				return nil, errors.WithStack(herodot.ErrInternalServerError().WithReasonf("Expected the stored passkey config to contain a user handle."))
+			}
+			return []string{string(stored.UserHandle)}, nil
+		}),
+	); err != nil {
 		return err
 	}
 
@@ -416,8 +427,7 @@ func (s *Strategy) continueSettingsFlowAdd(ctx context.Context, ctxUpdate *setti
 		return err
 	}
 
-	ctxUpdate.UpdateIdentity(i)
-	return nil
+	return s.updateContextWithReloadedIdentity(ctx, ctxUpdate)
 }
 
 func (s *Strategy) decodeSettingsFlow(r *http.Request, dest interface{}) error {

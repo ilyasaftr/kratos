@@ -55,6 +55,35 @@ func NewUpdateCredentialsConfigOptions(opts []UpdateCredentialsConfigModifier) *
 func WithDerivedIdentifiers(derive func(newConfig []byte) ([]string, error)) UpdateCredentialsConfigModifier {
 	return func(o *UpdateCredentialsConfigOptions) {
 		o.DeriveIdentifiers = derive
+		o.MergeDerivedIdentifiers = false
+	}
+}
+
+// WithMergedDerivedIdentifiers is WithDerivedIdentifiers for identifier sets
+// that only ever grow: the derived set is unioned with the identifier rows
+// already stored, inside the same locked transaction, instead of replacing
+// them. Passkey user handles need this: every settings enrollment binds a
+// fresh handle to the new authenticator while earlier handles must keep
+// resolving for the credentials enrolled under them, and the config only
+// carries the most recent handle.
+func WithMergedDerivedIdentifiers(derive func(newConfig []byte) ([]string, error)) UpdateCredentialsConfigModifier {
+	return func(o *UpdateCredentialsConfigOptions) {
+		o.DeriveIdentifiers = derive
+		o.MergeDerivedIdentifiers = true
+	}
+}
+
+// WithCreateIfMissing makes UpdateCredentialsConfig create the credential
+// row when the identity has none of the given type yet, instead of returning
+// ErrNoRows. The identity row is locked first, so concurrent first
+// enrollments serialize and exactly one row is created; mutate then observes
+// an empty config ("{}") for the first writer and the committed config for
+// every later one. version is stored as the new row's config-schema version.
+// A mutate error creates nothing.
+func WithCreateIfMissing(version int) UpdateCredentialsConfigModifier {
+	return func(o *UpdateCredentialsConfigOptions) {
+		o.CreateIfMissing = true
+		o.CreateVersion = version
 	}
 }
 
@@ -148,8 +177,11 @@ type (
 	CreateIdentitiesModifier func(*CreateIdentitiesOptions)
 
 	UpdateCredentialsConfigOptions struct {
-		ExtraColumns      []ExtraColumn
-		DeriveIdentifiers func(newConfig []byte) ([]string, error)
+		ExtraColumns            []ExtraColumn
+		DeriveIdentifiers       func(newConfig []byte) ([]string, error)
+		MergeDerivedIdentifiers bool
+		CreateIfMissing         bool
+		CreateVersion           int
 	}
 
 	UpdateCredentialsConfigModifier func(*UpdateCredentialsConfigOptions)
@@ -218,16 +250,22 @@ type (
 		// identity_credentials row's config under an exclusive row lock:
 		// concurrent updates serialize and mutate always observes the latest
 		// committed config. Use it for credential-content decisions that must
-		// be mutually exclusive (PIN lockout counter, webauthn clone counter);
-		// wrap mutate with UpdateConfig for typed configs.
+		// be mutually exclusive (PIN lockout counter, webauthn clone counter,
+		// passkey/webauthn settings enrollment); wrap mutate with UpdateConfig
+		// for typed configs.
 		// mutate must be pure (it may run more than once on database retries);
 		// a structurally unchanged result skips the write; the version column
-		// (the config's schema version) is untouched. Calls inside a
-		// surrounding transaction are rejected.
+		// (the config's schema version) is untouched. Returning a nil or empty
+		// config deletes the credential row and its identifier rows. Calls
+		// inside a surrounding transaction are rejected.
 		// opts may narrow the row set with ExtraColumns (the cloud
-		// multi-region persister pins crdb_region) and sync the credential's
+		// multi-region persister pins crdb_region), sync the credential's
 		// identifier rows to the post-mutation config with
-		// WithDerivedIdentifiers.
+		// WithDerivedIdentifiers (or union them with
+		// WithMergedDerivedIdentifiers), and create the row under the
+		// identity-row lock when it does not exist yet with
+		// WithCreateIfMissing. Without WithCreateIfMissing, a missing row is
+		// ErrNoRows and mutate does not run.
 		UpdateCredentialsConfig(ctx context.Context, identityID uuid.UUID, ct CredentialsType, mutate func(config []byte) ([]byte, error), opts ...UpdateCredentialsConfigModifier) error
 
 		// GetIdentityConfidential returns the identity including it's raw credentials.

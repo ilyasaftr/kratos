@@ -9,8 +9,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -442,6 +445,70 @@ func TestCompleteSettings(t *testing.T) {
 		cred, ok := actual.GetCredentials(identity.CredentialsTypeWebAuthn)
 		require.True(t, ok)
 		assert.Len(t, gjson.GetBytes(cred.Config, "credentials").Array(), 1, "the duplicate credential must not be persisted")
+	})
+
+	t.Run("case=concurrent enrollment of the same security key succeeds once", func(t *testing.T) {
+		var id identity.Identity
+		require.NoError(t, json.Unmarshal(settingsFixtureSuccessIdentity, &id))
+		id.NID = uuid.Must(uuid.NewV4())
+		_ = reg.PrivilegedIdentityPool().DeleteIdentity(t.Context(), id.ID)
+		client := testhelpers.NewHTTPClientWithIdentitySessionCookie(t.Context(), t, reg, &id)
+
+		// Two settings flows replay the same registration ceremony in
+		// parallel. Exactly one may store the key; the other must observe
+		// the duplicate inside the locked mutation and fail with 400.
+		type submission struct {
+			action  string
+			payload string
+		}
+		submissions := make([]submission, 2)
+		for i := range submissions {
+			f := testhelpers.InitializeSettingsFlowViaBrowser(t, client, true, publicTS)
+			interim, err := reg.SettingsFlowPersister().GetSettingsFlow(t.Context(), uuid.FromStringOrNil(f.Id))
+			require.NoError(t, err)
+			interim.InternalContext = settingsFixtureSuccessInternalContext
+			require.NoError(t, reg.SettingsFlowPersister().UpdateSettingsFlow(t.Context(), interim))
+
+			values := testhelpers.SDKFormFieldsToURLValues(f.Ui.Nodes)
+			values.Del(node.WebAuthnRemove)
+			values.Set(node.WebAuthnRegister, string(settingsFixtureSuccessResponse))
+			values.Set(node.WebAuthnRegisterDisplayName, "foobar")
+			submissions[i] = submission{action: f.Ui.Action, payload: testhelpers.EncodeFormAsJSON(t, true, values)}
+		}
+
+		statuses := make([]int, len(submissions))
+		bodies := make([]string, len(submissions))
+		var wg sync.WaitGroup
+		for i, sub := range submissions {
+			wg.Go(func() {
+				req, err := http.NewRequest(http.MethodPost, sub.action, strings.NewReader(sub.payload))
+				if err != nil {
+					bodies[i] = err.Error()
+					return
+				}
+				req.Header.Set("Accept", "application/json")
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Sec-Fetch-Mode", "cors")
+				res, err := client.Do(req)
+				if err != nil {
+					bodies[i] = err.Error()
+					return
+				}
+				defer func() { _ = res.Body.Close() }()
+				body, _ := io.ReadAll(res.Body)
+				statuses[i] = res.StatusCode
+				bodies[i] = string(body)
+			})
+		}
+		wg.Wait()
+
+		assert.ElementsMatch(t, []int{http.StatusOK, http.StatusBadRequest}, statuses, "%v", bodies)
+
+		actual, err := reg.Persister().GetIdentityConfidential(t.Context(), id.ID)
+		require.NoError(t, err)
+		cred, ok := actual.GetCredentials(identity.CredentialsTypeWebAuthn)
+		require.True(t, ok)
+		assert.Len(t, gjson.GetBytes(cred.Config, "credentials").Array(), 1, "the security key must be stored exactly once")
 	})
 
 	t.Run("case=fails to remove security key if it is passwordless and the last credential available", func(t *testing.T) {

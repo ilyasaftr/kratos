@@ -1392,16 +1392,23 @@ const credentialsConfigLockTimeout = 5 * time.Second
 // ignored.
 //
 // mutate maps the current config JSON to the new one; a structurally equal
-// result skips the write. It must be pure: it may run more than once if the
-// database retries the transaction. Calls inside a surrounding transaction
-// are rejected — the lock and its timeout must be scoped to the transaction
-// opened here.
+// result skips the write, and a nil or empty result deletes the credential
+// row together with its identifier rows. It must be pure: it may run more
+// than once if the database retries the transaction. Calls inside a
+// surrounding transaction are rejected — the lock and its timeout must be
+// scoped to the transaction opened here.
 //
 // opts may narrow the row set with ExtraColumns, applied as equality
 // predicates to both statements. WithDerivedIdentifiers additionally syncs
 // the credential's identifier rows to the set derived from the post-mutation
-// config, inside the same transaction and lock; like mutate, derive may run
-// more than once on database retries.
+// config, inside the same transaction and lock (unioned with the stored rows
+// for WithMergedDerivedIdentifiers); like mutate, derive may run more than
+// once on database retries. WithCreateIfMissing locks the identity row
+// before the credential row — the same lock order UpdateIdentity takes — so
+// concurrent first enrollments serialize on it and exactly one credential
+// row is created; mutate observes "{}" when the row does not exist yet, and
+// a mutate error creates nothing. Without it, a missing row is ErrNoRows and
+// mutate does not run.
 func (p *IdentityPersister) UpdateCredentialsConfig(ctx context.Context, identityID uuid.UUID, ct identity.CredentialsType, mutate func(config []byte) ([]byte, error), opts ...identity.UpdateCredentialsConfigModifier) (err error) {
 	ctx, span := p.r.Tracer(ctx).Tracer().Start(ctx, "persistence.sql.UpdateCredentialsConfig",
 		trace.WithAttributes(
@@ -1457,24 +1464,9 @@ func (p *IdentityPersister) UpdateCredentialsConfig(ctx context.Context, identit
 	var wrote bool
 	if err := popx.TransactionWithOptions(ctx, p.c.WithContext(ctx), txOpts, func(ctx context.Context, tx *pop.Connection) error {
 		wrote = false
+		sqlite := tx.Dialect.Name() == "sqlite3"
 
-		// No index hint: the locking SELECT matches
-		// identity_credentials_identity_id_idx. Forcing @primary would make
-		// it a full-scan locking read that locks every scanned row.
-		selectQuery := `
-		SELECT ic.id, ic.config
-		FROM identity_credentials ic
-		WHERE ic.identity_id = ?
-		  AND ic.nid = ?
-		  AND ic.identity_credential_type_id = ?` + extraSQL + `
-		FOR UPDATE`
-		selectArgs := append([]any{identityID, nid, typeID}, extraArgs...)
-
-		var row struct {
-			ID     uuid.UUID            `db:"id"`
-			Config sqlxx.JSONRawMessage `db:"config"`
-		}
-		if tx.Dialect.Name() == "sqlite3" {
+		if sqlite {
 			// SQLite has no FOR UPDATE; pop serializes whole SQLite
 			// transactions on an in-process mutex instead. That mutex does
 			// not cover plain single-statement writes (e.g. flow updates
@@ -1489,27 +1481,84 @@ func (p *IdentityPersister) UpdateCredentialsConfig(ctx context.Context, identit
 			// the transaction's first statement acquires the write lock up
 			// front (the in-transaction equivalent of BEGIN IMMEDIATE), so
 			// the snapshot is taken with the lock already held and concurrent
-			// writers wait on busy_timeout instead.
-			if err := tx.RawQuery("UPDATE identity_credentials SET id = id WHERE 1 = 0").Exec(); err != nil {
+			// writers wait on busy_timeout instead. The barrier table is the
+			// first row this transaction locks: identities when creating a
+			// missing credential row, identity_credentials otherwise.
+			barrier := "UPDATE identity_credentials SET id = id WHERE 1 = 0"
+			if o.CreateIfMissing {
+				barrier = "UPDATE identities SET id = id WHERE 1 = 0"
+			}
+			if err := tx.RawQuery(barrier).Exec(); err != nil {
 				return sqlcon.HandleError(err)
 			}
+		}
 
-			// Read via the underlying sqlx transaction, not pop's finders:
-			// pop wraps SQLite reads in a process-wide statement mutex, which
-			// a concurrent model write may hold while it busy-waits on the
-			// very write lock the barrier above just took. Taking that mutex
-			// here, with the write lock held, would invert the lock order and
-			// park both sides until the busy timeout expires.
-			if err := tx.TX.GetContext(ctx, &row, `
-			SELECT ic.id, ic.config
-			FROM identity_credentials ic
-			WHERE ic.identity_id = ?
-			  AND ic.nid = ?
-			  AND ic.identity_credential_type_id = ?`+extraSQL, selectArgs...); err != nil {
+		// Reads inside the transaction go through the underlying sqlx
+		// transaction on SQLite, not pop's finders: pop wraps SQLite reads in
+		// a process-wide statement mutex, which a concurrent model write may
+		// hold while it busy-waits on the very write lock the barrier above
+		// just took. Taking that mutex here, with the write lock held, would
+		// invert the lock order and park both sides until the busy timeout
+		// expires.
+		selectRow := func(dest any, query string, args ...any) error {
+			if sqlite {
+				return tx.TX.GetContext(ctx, dest, query, args...)
+			}
+			return tx.RawQuery(query, args...).First(dest)
+		}
+
+		if o.CreateIfMissing {
+			// Lock the identity row first: there is no credential row to
+			// lock yet on a first enrollment, and without this two
+			// concurrent first enrollments would both observe the missing
+			// row and race to create it, losing one credential. The lock
+			// also scopes the create to this network: an identity on
+			// another network is ErrNoRows and mutate does not run.
+			lockQuery := `
+			SELECT id
+			FROM identities
+			WHERE id = ? AND nid = ?`
+			if !sqlite {
+				lockQuery += `
+			FOR UPDATE`
+			}
+			var identityRow struct {
+				ID uuid.UUID `db:"id"`
+			}
+			if err := selectRow(&identityRow, lockQuery, identityID, nid); err != nil {
 				return sqlcon.HandleError(err)
 			}
-		} else if err := tx.RawQuery(selectQuery, selectArgs...).First(&row); err != nil {
-			return sqlcon.HandleError(err)
+		}
+
+		// No index hint: the locking SELECT matches
+		// identity_credentials_identity_id_idx. Forcing @primary would make
+		// it a full-scan locking read that locks every scanned row.
+		selectQuery := `
+		SELECT ic.id, ic.config
+		FROM identity_credentials ic
+		WHERE ic.identity_id = ?
+		  AND ic.nid = ?
+		  AND ic.identity_credential_type_id = ?` + extraSQL
+		if !sqlite {
+			selectQuery += `
+		FOR UPDATE`
+		}
+		selectArgs := append([]any{identityID, nid, typeID}, extraArgs...)
+
+		var row struct {
+			ID     uuid.UUID            `db:"id"`
+			Config sqlxx.JSONRawMessage `db:"config"`
+		}
+		missing := false
+		if err := selectRow(&row, selectQuery, selectArgs...); err != nil {
+			if !o.CreateIfMissing || !errors.Is(sqlcon.HandleError(err), sqlcon.ErrNoRows()) {
+				return sqlcon.HandleError(err)
+			}
+			// First enrollment: mutate observes an empty config and the
+			// row is created from its result below, still under the
+			// identity-row lock.
+			missing = true
+			row.Config = sqlxx.JSONRawMessage("{}")
 		}
 
 		newConfig, err := mutate(row.Config)
@@ -1517,9 +1566,51 @@ func (p *IdentityPersister) UpdateCredentialsConfig(ctx context.Context, identit
 			return err
 		}
 
-		// A no-op mutation needs no write; the lock still linearizes it with
-		// concurrent writers.
-		if !jsonContentEqual(row.Config, newConfig) {
+		if len(newConfig) == 0 {
+			// A nil or empty result deletes the credential row and its
+			// identifier rows (removing the last credential of the type).
+			// Deleting a row that does not exist is a no-op.
+			if missing {
+				return nil
+			}
+			if err := tx.RawQuery(
+				`DELETE FROM identity_credential_identifiers WHERE identity_credential_id = ? AND nid = ?`+extraSQL,
+				append([]any{row.ID, nid}, extraArgs...)...).Exec(); err != nil {
+				return sqlcon.HandleError(err)
+			}
+			if err := tx.RawQuery(
+				`DELETE FROM identity_credentials WHERE id = ? AND nid = ?`+extraSQL,
+				append([]any{row.ID, nid}, extraArgs...)...).Exec(); err != nil {
+				return sqlcon.HandleError(err)
+			}
+			wrote = true
+			return nil
+		}
+
+		conn := &batch.TracerConnection{Tracer: p.r.Tracer(ctx), Connection: tx}
+		switch {
+		case missing:
+			cred := &identity.Credentials{
+				ID:                       x.NewUUID(),
+				Type:                     ct,
+				IdentityCredentialTypeID: typeID,
+				IdentityID:               identityID,
+				NID:                      nid,
+				Config:                   sqlxx.JSONRawMessage(newConfig),
+				Version:                  o.CreateVersion,
+			}
+			var createOpts []batch.CreateOpts
+			if len(o.ExtraColumns) > 0 {
+				createOpts = append(createOpts, batch.WithExtraColumns(o.ExtraColumns))
+			}
+			if err := batch.Create(ctx, conn, []*identity.Credentials{cred}, createOpts...); err != nil {
+				return err
+			}
+			row.ID = cred.ID
+			wrote = true
+		case !jsonContentEqual(row.Config, newConfig):
+			// A no-op mutation needs no write; the lock still linearizes it
+			// with concurrent writers.
 			updateQuery := `
 			UPDATE identity_credentials
 			SET config = ?
@@ -1540,14 +1631,13 @@ func (p *IdentityPersister) UpdateCredentialsConfig(ctx context.Context, identit
 			if err != nil {
 				return err
 			}
-			conn := &batch.TracerConnection{Tracer: p.r.Tracer(ctx), Connection: tx}
 			proto := identity.CredentialIdentifier{
 				IdentityID:                new(identityID),
 				IdentityCredentialsID:     row.ID,
 				IdentityCredentialsTypeID: typeID,
 				NID:                       nid,
 			}
-			changed, err := syncDerivedIdentifiers(ctx, conn, ct, proto, derived, o.ExtraColumns)
+			changed, err := syncDerivedIdentifiers(ctx, conn, ct, proto, derived, o.ExtraColumns, o.MergeDerivedIdentifiers)
 			if err != nil {
 				return err
 			}
@@ -1580,7 +1670,9 @@ func jsonContentEqual(a, b []byte) bool {
 
 // syncDerivedIdentifiers reconciles a credential row's identifier rows with
 // the derived set, inside the caller's locked transaction, and reports
-// whether any row changed. proto is the template for inserted rows: the
+// whether any row changed. With merge, the target is the union of the stored
+// rows and the derived set, for identifier sets that only ever grow.
+// proto is the template for inserted rows: the
 // credential/type/identity/network references are already set, and each
 // insert copies it and fills in ID and Identifier. Identifiers are
 // normalized like createIdentityCredentials does; an unchanged set writes
@@ -1589,7 +1681,7 @@ func jsonContentEqual(a, b []byte) bool {
 // on the inserts (the cloud multi-region persister pins crdb_region; the
 // explicit write spares the infer_rbr_region_col_using_constraint lookup,
 // mirroring UpdateIdentity).
-func syncDerivedIdentifiers(ctx context.Context, conn *batch.TracerConnection, ct identity.CredentialsType, proto identity.CredentialIdentifier, derived []string, extra []identity.ExtraColumn) (changed bool, err error) {
+func syncDerivedIdentifiers(ctx context.Context, conn *batch.TracerConnection, ct identity.CredentialsType, proto identity.CredentialIdentifier, derived []string, extra []identity.ExtraColumn, merge bool) (changed bool, err error) {
 	tx := conn.Connection
 
 	var extraSQLBuilder strings.Builder
@@ -1635,6 +1727,12 @@ func syncDerivedIdentifiers(ctx context.Context, conn *batch.TracerConnection, c
 		current[i] = r.Identifier
 	}
 	slices.Sort(current)
+
+	if merge {
+		target = append(target, current...)
+		slices.Sort(target)
+		target = slices.Compact(target)
+	}
 
 	if slices.Equal(current, target) {
 		return false, nil
