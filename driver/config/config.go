@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/fips140"
+	"crypto/hkdf"
 	"crypto/sha512"
 	"encoding/json"
 	"fmt"
@@ -914,21 +915,35 @@ func (p *Config) SecretsCipher(ctx context.Context) [][32]byte {
 	return ToCipherSecrets(secrets)
 }
 
+// MinCipherSecretLength is the minimum length of each configured cipher
+// secret. There is no maximum: longer secrets carry more entropy and are
+// accepted. Generate at least 64 characters (openssl rand -hex 32).
+const MinCipherSecretLength = 32
+
+// cipherKeyInfo domain-separates the HKDF-SHA-512 derivation of the
+// AES-256-GCM at-rest key from any other use of the same secret.
+const cipherKeyInfo = "kratos/cipher/aes-256-gcm/v1"
+
+// ToCipherSecrets derives one AES-256-GCM key per usable cipher secret with
+// HKDF-SHA-512 (CNSA-2.0-aligned suite). Secrets shorter than
+// MinCipherSecretLength are unusable and dropped; if none remain, cipher
+// validation fails closed at startup.
 func ToCipherSecrets(secrets []string) [][32]byte {
-	var cleanSecrets []string
-	for k := range secrets {
-		if len(secrets[k]) == 32 {
-			cleanSecrets = append(cleanSecrets, secrets[k])
+	var result [][32]byte
+	for _, secret := range secrets {
+		if len(secret) < MinCipherSecretLength {
+			continue
 		}
+		derived, err := hkdf.Key(sha512.New, []byte(secret), nil, cipherKeyInfo, 32)
+		if err != nil {
+			continue
+		}
+		var key [32]byte
+		copy(key[:], derived)
+		result = append(result, key)
 	}
-	if len(cleanSecrets) == 0 {
+	if result == nil {
 		return [][32]byte{}
-	}
-	result := make([][32]byte, len(cleanSecrets))
-	for n, s := range cleanSecrets {
-		for k, v := range []byte(s) {
-			result[n][k] = v
-		}
 	}
 	return result
 }
@@ -938,7 +953,11 @@ func (p *Config) SecretsPagination(ctx context.Context) [][32]byte {
 
 	encryptionKeys := make([][32]byte, len(secrets))
 	for i, key := range secrets {
-		encryptionKeys[i] = sha512.Sum512_256([]byte(key))
+		derived, err := hkdf.Key(sha512.New, []byte(key), nil, "kratos/pagination-token/aes-256-gcm/v1", 32)
+		if err != nil {
+			continue
+		}
+		copy(encryptionKeys[i][:], derived)
 	}
 
 	return encryptionKeys
@@ -1753,13 +1772,13 @@ func (p *Config) CipherAlgorithm(ctx context.Context) string {
 
 // validateCipher fails closed on cipher misconfiguration: AES-256-GCM
 // ("aes") is the only at-rest cipher (CNSA-2.0-aligned). Plaintext (noop)
-// and ChaCha-family algorithms are refused, and a usable 32-character
-// secrets.cipher secret is required.
+// and ChaCha-family algorithms are refused, and a usable secrets.cipher secret of at least
+// 32 characters is required (no maximum; 64 or more recommended).
 func (p *Config) validateCipher(ctx context.Context) error {
 	switch alg := p.CipherAlgorithm(ctx); alg {
 	case "aes":
 		if len(p.SecretsCipher(ctx)) == 0 {
-			return errors.New("`ciphers.algorithm` is `aes` (AES-256-GCM) but no usable `secrets.cipher` secret is configured: provide at least one secret of exactly 32 characters")
+			return errors.New("`ciphers.algorithm` is `aes` (AES-256-GCM) but no usable `secrets.cipher` secret is configured: provide at least one secret of at least 32 characters (64 or more recommended)")
 		}
 		return nil
 	default:

@@ -57,6 +57,16 @@ func TestCipherConfigValidation(t *testing.T) {
 		require.Error(t, err)
 	})
 
+	t.Run("case=aes with a 64-character cipher secret is accepted", func(t *testing.T) {
+		t.Parallel()
+		c, err := newConfig(map[string]interface{}{
+			config.ViperKeyCipherAlgorithm: "aes",
+			config.ViperKeySecretsCipher:   []string{"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},
+		})
+		require.NoError(t, err)
+		assert.Len(t, c.SecretsCipher(ctx), 1)
+	})
+
 	t.Run("case=default algorithm is aes (AES-256-GCM)", func(t *testing.T) {
 		t.Parallel()
 		assert.Equal(t, "aes", config.DefaultCipherAlgorithm)

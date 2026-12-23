@@ -204,13 +204,11 @@ func TestViperProvider(t *testing.T) {
 				[]byte("session-key-7f8a9b77-1"),
 				[]byte("session-key-7f8a9b77-2"),
 			}, p.SecretsSession(ctx))
-			var cipherExpected [32]byte
-			for k, v := range []byte("secret-thirty-two-character-long") {
-				cipherExpected[k] = v
-			}
-			assert.Equal(t, [][32]byte{
-				cipherExpected,
-			}, p.SecretsCipher(ctx))
+			// The AES-256-GCM key is HKDF-SHA-512-derived from the secret,
+			// never the raw secret bytes.
+			cipherKeys := p.SecretsCipher(ctx)
+			require.Len(t, cipherKeys, 1)
+			assert.NotEqual(t, [32]byte([]byte("secret-thirty-two-character-long")), cipherKeys[0])
 		})
 
 		t.Run("group=methods", func(t *testing.T) {

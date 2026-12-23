@@ -2781,8 +2781,7 @@
           "description": "The first secret in the array is used for encryption data while all other keys are used to decrypt older data that were signed with.",
           "items": {
             "type": "string",
-            "minLength": 32,
-            "maxLength": 32
+            "minLength": 32
           },
           "minItems": 1
         }
@@ -2833,7 +2832,7 @@
       "properties": {
         "algorithm": {
           "title": "ciphering algorithm",
-          "description": "AES-256-GCM is the only supported at-rest cipher (CNSA-2.0-aligned). Requires a 32-character secrets.cipher secret.",
+          "description": "AES-256-GCM is the only supported at-rest cipher (CNSA-2.0-aligned). Requires a secrets.cipher secret of at least 32 characters (no maximum; 64 or more recommended, e.g. openssl rand -hex 32). The AES-256-GCM key is HKDF-SHA-512-derived from the secret.",
           "type": "string",
           "default": "aes",
           "enum": ["aes"]
