@@ -980,7 +980,10 @@ func TestIdentitySchemaValidation(t *testing.T) {
 			},
 			DSN: "memory",
 			Secrets: map[string][]string{
-				"cipher": {"secret-thirty-two-character-long"},
+				"cipher":     {"secret-thirty-two-character-long"},
+				"cookie":     {"session-key-7f8a9b77-1"},
+				"default":    {"test-default-secret-0123456789-abcdefghijklmnopqrstuvwxyz-0123456789"},
+				"pagination": {"test-pagination-secret-0123456789-abcdefghijklmnopqrstuvwxyz-0123456789"},
 			},
 			Identity: &identity{
 				Schemas: []map[string]string{{"id": "default", "url": "base64://" + base64.StdEncoding.EncodeToString(identityTest)}},
