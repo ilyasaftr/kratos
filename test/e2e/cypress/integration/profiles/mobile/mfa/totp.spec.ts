@@ -52,6 +52,7 @@ context("Mobile Profile", () => {
           cy.wrap($e).type(
             new TOTP({
               secret,
+              algorithm: \"SHA512\",
             }).generate(),
           )
         })
@@ -82,6 +83,7 @@ context("Mobile Profile", () => {
           cy.wrap($e).type(
             new TOTP({
               secret,
+              algorithm: \"SHA512\",
             }).generate(),
           )
         })

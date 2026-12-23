@@ -27,23 +27,7 @@ context("Import Identities", () => {
       name: "pbkdf2",
       config: {
         hashed_password:
-          "$pbkdf2-sha256$i=1000,l=128$e8/arsEf4cvQihdNgqj0Nw$5xQQKNTyeTHx2Ld5/JDE7A",
-      },
-      checkPassword: "123456",
-    },
-    {
-      name: "bcrypt",
-      config: {
-        hashed_password:
-          "$2a$10$ZsCsoVQ3xfBG/K2z2XpBf.tm90GZmtOqtqWcB5.pYd5Eq8y7RlDyq",
-      },
-      checkPassword: "123456",
-    },
-    {
-      name: "argon2id",
-      config: {
-        hashed_password:
-          "$argon2id$v=19$m=16,t=2,p=1$bVI1aE1SaTV6SGQ3bzdXdw$fnjCcZYmEPOUOjYXsT92Cg",
+          "$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$7hRed4bGU0WkahvmPXpc0emcW3B5qmVf46+JoZ0+6f1Mw8cay3uG/G3ms/Rrnu7gCG6bszo0M8Qp7AUC5SI73g==",
       },
       checkPassword: "123456",
     },
@@ -84,6 +68,51 @@ context("Import Identities", () => {
         const { identity } = session
         expect(identity.id).to.not.be.empty
         expect(identity.traits.website).to.equal(website)
+      })
+    })
+  }
+
+  // CNSA-2.0-aligned: PBKDF2-HMAC-SHA-512 is the only supported password
+  // hash. Importing a classical hash must fail closed, not silently store
+  // a credential that can never verify.
+  for (const tc of [
+    {
+      name: "pbkdf2-sha256",
+      hashed_password:
+        "$pbkdf2-sha256$i=1000,l=128$e8/arsEf4cvQihdNgqj0Nw$5xQQKNTyeTHx2Ld5/JDE7A",
+    },
+    {
+      name: "bcrypt",
+      hashed_password:
+        "$2a$10$ZsCsoVQ3xfBG/K2z2XpBf.tm90GZmtOqtqWcB5.pYd5Eq8y7RlDyq",
+    },
+    {
+      name: "argon2id",
+      hashed_password:
+        "$argon2id$v=19$m=16,t=2,p=1$bVI1aE1SaTV6SGQ3bzdXdw$fnjCcZYmEPOUOjYXsT92Cg",
+    },
+  ]) {
+    it(`should reject an imported password hash (${tc.name})`, () => {
+      cy.request({
+        method: "POST",
+        url: `${KRATOS_ADMIN}/identities`,
+        failOnStatusCode: false,
+        body: {
+          schema_id: "default",
+          traits: {
+            email: gen.email(),
+            website,
+          },
+          credentials: {
+            password: {
+              config: {
+                hashed_password: tc.hashed_password,
+              },
+            },
+          },
+        },
+      }).then((res) => {
+        expect(res.status).to.equal(400)
       })
     })
   }

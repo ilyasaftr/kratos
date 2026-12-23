@@ -38,7 +38,7 @@ context("Import Identities with MFA credentials", () => {
     const totp = new TOTP({
       issuer: "Ory",
       label: email,
-      algorithm: "SHA1",
+      algorithm: "SHA512",
       digits: 6,
       period: 30,
     })
