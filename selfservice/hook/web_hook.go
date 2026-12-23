@@ -342,7 +342,11 @@ func (e *WebHook) execute(ctx context.Context, data *templateContext) error {
 					span.AddEvent(events.NewWebhookFailed(ctx, finalErr, triggerID, webhookID))
 				}
 				if ignoreResponse {
-					logger.WithError(finalErr).Warning("Webhook request failed but the error was ignored because the configuration indicated that the upstream response should be ignored")
+					// Error, not Warning: with ignore=true this log line is the
+					// only signal that provisioning did not happen (for example
+					// a 401 from a placeholder webhook secret), so it must be
+					// visible to error-level log alerting.
+					logger.WithError(finalErr).Error("Webhook request failed but the error was ignored because the configuration indicated that the upstream response should be ignored")
 				} else {
 					logger.WithError(finalErr).Error("Webhook request failed")
 				}
