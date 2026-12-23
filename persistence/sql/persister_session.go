@@ -66,6 +66,9 @@ func (p *Persister) GetSession(ctx context.Context, sid uuid.UUID, expandables s
 		s.Identity = i
 	}
 
+	if secrets := p.r.Config().SecretsSession(ctx); len(secrets) > 0 {
+		s.LogoutToken = session.DeriveLogoutToken(secrets[0], s.ID)
+	}
 	s.Active = s.IsActive()
 	return &s, nil
 }

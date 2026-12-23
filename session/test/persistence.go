@@ -68,7 +68,7 @@ func TestPersister(ctx context.Context, conf *config.Config, p interface {
 				assert.NotEmpty(t, actual.Identity.SchemaID)
 				assert.Equal(t, expected.ID, actual.ID)
 				assert.Equal(t, expected.Active, actual.Active)
-				assert.Equal(t, expected.Token, actual.Token)
+				assert.Empty(t, actual.Token, "only the SHA-512 hash of the session token is persisted")
 				assert.EqualValues(t, expected.ExpiresAt.Unix(), actual.ExpiresAt.Unix())
 				assert.Equal(t, expected.AuthenticatedAt.Unix(), actual.AuthenticatedAt.Unix())
 				assert.Equal(t, expected.IssuedAt.Unix(), actual.IssuedAt.Unix())
