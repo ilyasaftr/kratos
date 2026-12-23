@@ -58,7 +58,7 @@ context("OIDC Provider 2FA", () => {
           cy.wrap($e).type(
             new TOTP({
               secret,
-              algorithm: \"SHA512\",
+              algorithm: "SHA512",
             }).generate(),
           )
         })
@@ -96,7 +96,7 @@ context("OIDC Provider 2FA", () => {
               cy.wrap($e).type(
                 new TOTP({
                   secret,
-                  algorithm: \"SHA512\",
+                  algorithm: "SHA512",
                 }).generate(),
               )
             })

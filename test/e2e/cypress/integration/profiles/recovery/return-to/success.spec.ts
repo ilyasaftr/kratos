@@ -99,7 +99,7 @@ context("Recovery with `return_to`", () => {
           cy.wrap($e).type(
             new TOTP({
               secret,
-              algorithm: \"SHA512\",
+              algorithm: "SHA512",
             }).generate(),
           )
         })
@@ -121,7 +121,7 @@ context("Recovery with `return_to`", () => {
           cy.wrap($e).type(
             new TOTP({
               secret,
-              algorithm: \"SHA512\",
+              algorithm: "SHA512",
             }).generate(),
           )
         })

@@ -59,7 +59,7 @@ context("2FA TOTP", () => {
           cy.wrap($e).type(
             new TOTP({
               secret,
-              algorithm: \"SHA512\",
+              algorithm: "SHA512",
             }).generate(),
           )
         })
@@ -91,7 +91,7 @@ context("2FA TOTP", () => {
           cy.wrap($e).type(
             new TOTP({
               secret,
-              algorithm: \"SHA512\",
+              algorithm: "SHA512",
             }).generate(),
           )
         })
@@ -121,7 +121,7 @@ context("2FA TOTP", () => {
           cy.wrap($e).type(
             new TOTP({
               secret,
-              algorithm: \"SHA512\",
+              algorithm: "SHA512",
             }).generate(),
           )
         })
@@ -154,7 +154,7 @@ context("2FA TOTP", () => {
           cy.wrap($e).type(
             new TOTP({
               secret,
-              algorithm: \"SHA512\",
+              algorithm: "SHA512",
             }).generate(),
           )
         })
@@ -178,7 +178,7 @@ context("2FA TOTP", () => {
           cy.wrap($e).type(
             new TOTP({
               secret,
-              algorithm: \"SHA512\",
+              algorithm: "SHA512",
             }).generate(),
           )
         })
@@ -210,7 +210,7 @@ context("2FA TOTP", () => {
           cy.wrap($e).type(
             new TOTP({
               secret,
-              algorithm: \"SHA512\",
+              algorithm: "SHA512",
             }).generate(),
           )
         })
@@ -247,7 +247,7 @@ context("2FA TOTP", () => {
           cy.wrap($e).type(
             new TOTP({
               secret: newSecret,
-              algorithm: \"SHA512\",
+              algorithm: "SHA512",
             }).generate(),
           )
         })
@@ -263,7 +263,7 @@ context("2FA TOTP", () => {
           cy.wrap($e).type(
             new TOTP({
               secret,
-              algorithm: \"SHA512\",
+              algorithm: "SHA512",
             }).generate(),
           )
         })
@@ -278,7 +278,7 @@ context("2FA TOTP", () => {
           cy.wrap($e).type(
             new TOTP({
               secret: newSecret,
-              algorithm: \"SHA512\",
+              algorithm: "SHA512",
             }).generate(),
           )
         })
@@ -305,7 +305,7 @@ context("2FA TOTP", () => {
           cy.wrap($e).type(
             new TOTP({
               secret,
-              algorithm: \"SHA512\",
+              algorithm: "SHA512",
             }).generate(),
           )
         })
@@ -363,7 +363,7 @@ context("2FA TOTP", () => {
           cy.wrap($e).type(
             new TOTP({
               secret,
-              algorithm: \"SHA512\",
+              algorithm: "SHA512",
             }).generate(),
           )
         })
