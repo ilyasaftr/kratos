@@ -1621,4 +1621,70 @@ func TestCredentialParameters(t *testing.T) {
 			assert.Equal(t, protocol.PublicKeyCredentialType, p.Type)
 		}
 	}
+
+	keys := []string{config.ViperKeyPasskeyCredentialParameters, config.ViperKeyWebAuthnCredentialParameters}
+	paramsFor := func(conf *config.Config, key string) []protocol.CredentialParameter {
+		if key == config.ViperKeyPasskeyCredentialParameters {
+			return conf.PasskeyCredentialParameters(ctx)
+		}
+		return conf.WebAuthnCredentialParameters(ctx)
+	}
+	algsOf := func(params []protocol.CredentialParameter) []int64 {
+		algs := make([]int64, len(params))
+		for i, p := range params {
+			algs[i] = int64(p.Algorithm)
+		}
+		return algs
+	}
+
+	// A valid explicit override is offered verbatim, in order, for both keys.
+	for _, key := range keys {
+		conf, err := config.New(ctx, logrusx.New("", ""), os.Stderr, &contextx.Default{},
+			configx.WithConfigFiles("stub/.kratos.passkey.yaml"),
+			configx.WithValue(key, []int{-7, -48}))
+		require.NoError(t, err, key)
+		assert.Equal(t, []int64{-7, -48}, algsOf(paramsFor(conf, key)), key)
+	}
+
+	// Invalid explicit values fail startup for both keys: empty must not
+	// silently default, unknown and omitted (EdDSA) algorithms must not be
+	// offered, and duplicates are rejected.
+	for _, key := range keys {
+		for name, value := range map[string][]int{
+			"empty":     {},
+			"unknown":   {9999},
+			"eddsa":     {-8},
+			"duplicate": {-7, -7},
+			"mixed":     {-48, 9999},
+		} {
+			_, err := config.New(ctx, logrusx.New("", ""), os.Stderr, &contextx.Default{},
+				configx.WithConfigFiles("stub/.kratos.passkey.yaml"),
+				configx.WithValue(key, value))
+			require.Error(t, err, "%s %s=%v", key, name, value)
+		}
+	}
+
+	// Defense in depth: if an invalid value reaches the runtime despite
+	// validation (here via SkipValidation), the offer is filtered and
+	// deduplicated, and an all-invalid or empty list offers nothing
+	// instead of widening back to the defaults.
+	for _, key := range keys {
+		for name, tc := range map[string]struct {
+			value []int
+			want  []int64
+		}{
+			"empty":     {[]int{}, []int64{}},
+			"unknown":   {[]int{9999}, []int64{}},
+			"eddsa":     {[]int{-8}, []int64{}},
+			"duplicate": {[]int{-7, -7}, []int64{-7}},
+			"mixed":     {[]int{-7, 9999, -48, -7, -8}, []int64{-7, -48}},
+		} {
+			conf, err := config.New(ctx, logrusx.New("", ""), os.Stderr, &contextx.Default{},
+				configx.WithConfigFiles("stub/.kratos.passkey.yaml"),
+				configx.SkipValidation(),
+				configx.WithValue(key, tc.value))
+			require.NoError(t, err, "%s %s", key, name)
+			assert.Equal(t, tc.want, algsOf(paramsFor(conf, key)), "%s %s", key, name)
+		}
+	}
 }

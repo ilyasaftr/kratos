@@ -437,6 +437,9 @@ func New(ctx context.Context, l *logrusx.Logger, stdOutOrErr io.Writer, ctxer co
 		if err := c.validateCipher(ctx); err != nil {
 			return nil, err
 		}
+		if err := c.validateCredentialParameters(ctx); err != nil {
+			return nil, err
+		}
 		if fips140.Enabled() {
 			if len(p.Strings(ViperKeySecretsPagination)) == 0 {
 				return nil, errors.New("you must provide `secrets.pagination` for FIPS compliance")
@@ -1582,13 +1585,75 @@ var DefaultCredentialParameters = []webauthncose.COSEAlgorithmIdentifier{
 	webauthncose.AlgRS256,
 }
 
+// validateCredentialParameters fails startup on an explicitly configured
+// credential_parameters list that is empty, contains duplicates, or names an
+// algorithm outside DefaultCredentialParameters (for example EdDSA or an
+// unknown identifier). The config schema enforces the same rules; this check
+// keeps the failure explicit even if schema validation is bypassed or the
+// value arrives through a channel the schema does not see. An unset key is
+// valid and uses the defaults.
+func (p *Config) validateCredentialParameters(ctx context.Context) error {
+	for _, key := range []string{ViperKeyPasskeyCredentialParameters, ViperKeyWebAuthnCredentialParameters} {
+		if !p.GetProvider(ctx).Exists(key) {
+			continue
+		}
+		var configured []int
+		if err := p.GetProvider(ctx).Unmarshal(key, &configured); err != nil {
+			return errors.Wrapf(err, "invalid %s", key)
+		}
+		if len(configured) == 0 {
+			return errors.Errorf("invalid %s: must offer at least one credential algorithm", key)
+		}
+		seen := make(map[webauthncose.COSEAlgorithmIdentifier]bool, len(configured))
+		for _, a := range configured {
+			alg := webauthncose.COSEAlgorithmIdentifier(a)
+			if !isSupportedCredentialParameter(alg) {
+				return errors.Errorf("invalid %s: unsupported credential algorithm %d (supported: -48, -35, -7, -257)", key, a)
+			}
+			if seen[alg] {
+				return errors.Errorf("invalid %s: duplicate credential algorithm %d", key, a)
+			}
+			seen[alg] = true
+		}
+	}
+	return nil
+}
+
+func isSupportedCredentialParameter(alg webauthncose.COSEAlgorithmIdentifier) bool {
+	for _, supported := range DefaultCredentialParameters {
+		if alg == supported {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *Config) credentialParameters(ctx context.Context, key string) []protocol.CredentialParameter {
 	algs := DefaultCredentialParameters
-	var configured []int
-	if err := p.GetProvider(ctx).Unmarshal(key, &configured); err == nil && len(configured) > 0 {
-		algs = make([]webauthncose.COSEAlgorithmIdentifier, len(configured))
-		for i, a := range configured {
-			algs[i] = webauthncose.COSEAlgorithmIdentifier(a)
+	if p.GetProvider(ctx).Exists(key) {
+		var configured []int
+		if err := p.GetProvider(ctx).Unmarshal(key, &configured); err != nil {
+			// Fail closed: an unreadable explicit value must not silently
+			// widen the offer back to the defaults.
+			if p.l != nil {
+				p.l.WithError(err).WithField("key", key).Error("Invalid credential_parameters configuration; offering no algorithms.")
+			}
+			return []protocol.CredentialParameter{}
+		}
+		// An explicitly configured list is authoritative, including an
+		// empty one: filter to supported algorithms and drop duplicates
+		// so a value that slipped past validation can never offer an
+		// unknown, omitted (EdDSA), or repeated algorithm. If nothing
+		// supported remains, offer nothing and registration fails closed.
+		algs = make([]webauthncose.COSEAlgorithmIdentifier, 0, len(configured))
+		seen := make(map[webauthncose.COSEAlgorithmIdentifier]bool, len(configured))
+		for _, a := range configured {
+			alg := webauthncose.COSEAlgorithmIdentifier(a)
+			if !isSupportedCredentialParameter(alg) || seen[alg] {
+				continue
+			}
+			seen[alg] = true
+			algs = append(algs, alg)
 		}
 	}
 	params := make([]protocol.CredentialParameter, len(algs))
