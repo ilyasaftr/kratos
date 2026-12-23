@@ -157,6 +157,13 @@ func (s *Strategy) Register(w http.ResponseWriter, r *http.Request, regFlow *reg
 			herodot.ErrInternalServerError().WithReasonf("Unable to get webAuthn config").WithDebug(err.Error())))
 	}
 
+	// Sessions begun before go-webauthn v0.18 carry no credential
+	// parameters; backfill the configured offer so in-flight ceremonies
+	// still verify against the algorithms that were offered.
+	if len(webAuthnSess.CredParams) == 0 {
+		webAuthnSess.CredParams = s.d.Config().PasskeyCredentialParameters(ctx)
+	}
+
 	credential, err := webAuthn.CreateCredential(&webauthnx.User{
 		ID:     webAuthnSess.UserID,
 		Config: webAuthn.Config,
@@ -345,7 +352,7 @@ func (s *Strategy) hydratePassKeyRegistrationOptions(ctx context.Context, f *reg
 		Config: s.d.Config().PasskeyConfig(ctx),
 	}
 
-	option, sessionData, err := webAuthn.BeginRegistration(user)
+	option, sessionData, err := webAuthn.BeginRegistration(user, webauthn.WithCredentialParameters(s.d.Config().PasskeyCredentialParameters(ctx)))
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}

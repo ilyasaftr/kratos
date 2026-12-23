@@ -98,7 +98,7 @@ func (s *Strategy) PopulateSettingsMethod(ctx context.Context, r *http.Request, 
 		ID:     []byte(randx.MustString(64, randx.AlphaNum)),
 		Config: s.d.Config().PasskeyConfig(ctx),
 	}
-	option, sessionData, err := web.BeginRegistration(user, registrationOptions...)
+	option, sessionData, err := web.BeginRegistration(user, append([]webauthn.RegistrationOption{webauthn.WithCredentialParameters(s.d.Config().PasskeyCredentialParameters(ctx))}, registrationOptions...)...)
 	if err != nil {
 		return errors.WithStack(err)
 	}
@@ -348,6 +348,13 @@ func (s *Strategy) continueSettingsFlowAdd(ctx context.Context, ctxUpdate *setti
 	web, err := webauthn.New(s.d.Config().PasskeyConfig(ctx))
 	if err != nil {
 		return errors.WithStack(herodot.ErrInternalServerError().WithReasonf("Unable to get webAuthn config.").WithDebug(err.Error()))
+	}
+
+	// Sessions begun before go-webauthn v0.18 carry no credential
+	// parameters; backfill the configured offer so in-flight ceremonies
+	// still verify against the algorithms that were offered.
+	if len(webAuthnSess.CredParams) == 0 {
+		webAuthnSess.CredParams = s.d.Config().PasskeyCredentialParameters(ctx)
 	}
 
 	credential, err := web.CreateCredential(&webauthnx.User{

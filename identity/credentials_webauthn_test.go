@@ -180,3 +180,27 @@ func TestPasswordlessOnly(t *testing.T) {
 	require.Len(t, actual, 2)
 	assert.Equal(t, []webauthn.Credential{*c.ToWebAuthn(), *e.ToWebAuthn()}, actual)
 }
+
+func TestCredentialFromWebAuthnRecordsAlgorithm(t *testing.T) {
+	t.Parallel()
+
+	// Algorithm from attestation metadata, unknown AAGUID falls back to a
+	// generic display name instead of blank.
+	cred := CredentialFromWebAuthn(&webauthn.Credential{
+		ID:          []byte("mldsa-cred"),
+		Attestation: webauthn.CredentialAttestation{PublicKeyAlgorithm: -48},
+		Authenticator: webauthn.Authenticator{
+			AAGUID: uuid.Must(uuid.FromString("00000000-0000-0000-0000-000000000001")).Bytes(),
+		},
+	}, true)
+	assert.Equal(t, int64(-48), cred.Algorithm)
+	assert.Equal(t, "Passkey", cred.DisplayName)
+
+	// Algorithm parsed from the COSE public key when attestation metadata
+	// does not carry it: {1: 7 (AKP), 3: -48 (ML-DSA-44), -1: h'01'}.
+	cred = CredentialFromWebAuthn(&webauthn.Credential{
+		ID:        []byte("mldsa-cred-2"),
+		PublicKey: []byte{0xa3, 0x01, 0x07, 0x03, 0x38, 0x2f, 0x20, 0x41, 0x01},
+	}, true)
+	assert.Equal(t, int64(-48), cred.Algorithm)
+}
