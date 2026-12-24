@@ -183,6 +183,18 @@ func (c *Container) ParseError(group node.UiNodeGroup, err error) error {
 		case text.ErrIDIdentityDisabled:
 			c.AddMessage(group, text.NewErrorValidationIdentityDisabled())
 			return nil
+		case text.ErrIDLoginThrottled:
+			// The throttled error embeds a schema.ValidationError carrying
+			// message 4010012; surface it on the form instead of forwarding
+			// to the error page. API clients still get HTTP 429 from the
+			// error's status code in the flow error handler.
+			if ve := new(schema.ValidationError); errors.As(err, &ve) {
+				for i := range ve.Messages {
+					c.AddMessage(group, &ve.Messages[i])
+				}
+				return nil
+			}
+			return err
 		default:
 			if e.StatusCode() == http.StatusBadRequest {
 				c.AddMessage(group, text.NewValidationErrorGeneric(e.Reason()))

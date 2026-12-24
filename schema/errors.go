@@ -5,6 +5,8 @@ package schema
 
 import (
 	"fmt"
+	"net/http"
+	"time"
 
 	"github.com/pkg/errors"
 
@@ -421,4 +423,39 @@ func NewUnknownAddressError() error {
 		Messages: new(text.Messages).Add(text.NewErrorValidationAddressUnknown()),
 	},
 	)
+}
+
+// LoginThrottledError is returned while a brute-force delay is in effect.
+// It carries HTTP 429 and error id login_throttled for API clients
+// (matching upstream v26.4.6) and UI message 4010012 for browser flows
+// via the embedded validation error.
+type LoginThrottledError struct {
+	RetryAfter time.Duration
+	*ValidationError
+}
+
+func (e *LoginThrottledError) StatusCode() int { return http.StatusTooManyRequests }
+func (e *LoginThrottledError) ID() string      { return text.ErrIDLoginThrottled }
+func (e *LoginThrottledError) Reason() string  { return e.ValidationError.Message }
+func (e *LoginThrottledError) Unwrap() error   { return e.ValidationError }
+
+// RetryAfterSeconds is the ceil of the remaining delay, at least 1.
+func (e *LoginThrottledError) RetryAfterSeconds() int {
+	seconds := int(e.RetryAfter.Round(time.Second).Seconds())
+	if seconds < 1 {
+		seconds = 1
+	}
+	return seconds
+}
+
+func NewLoginThrottledError(retryAfter time.Duration) error {
+	e := &LoginThrottledError{RetryAfter: retryAfter}
+	e.ValidationError = &ValidationError{
+		ValidationError: &jsonschema.ValidationError{
+			Message:     "too many failed sign-in attempts, please try again later",
+			InstancePtr: "#/",
+		},
+		Messages: new(text.Messages).Add(text.NewErrorValidationLoginThrottled(e.RetryAfterSeconds())),
+	}
+	return errors.WithStack(e)
 }

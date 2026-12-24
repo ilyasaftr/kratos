@@ -113,6 +113,11 @@ func (s *Strategy) Login(_ http.ResponseWriter, r *http.Request, f *login.Flow, 
 		return nil, s.handleLoginError(r, f, err)
 	}
 
+	bfCfg := s.d.Config().BruteForceProtection(ctx)
+	if delay := s.d.BruteForceProtector().CheckSecondFactor(bfCfg, sess.IdentityID.String()); delay > 0 {
+		return nil, s.handleLoginError(r, f, schema.NewLoginThrottledError(delay))
+	}
+
 	i, c, err := s.d.PrivilegedIdentityPool().FindByCredentialsIdentifier(ctx, s.ID(), sess.IdentityID.String())
 	if errors.Is(err, sqlcon.ErrNoRows()) {
 		return nil, s.handleLoginError(r, f, errors.WithStack(schema.NewNoLookupDefined()))
@@ -133,12 +138,14 @@ func (s *Strategy) Login(_ http.ResponseWriter, r *http.Request, f *login.Flow, 
 				o.RecoveryCodes[k].UsedAt = sqlxx.NullTime(time.Now().UTC().Round(time.Second))
 				found = true
 			} else {
+				s.d.BruteForceProtector().RecordSecondFactorFailure(bfCfg, sess.IdentityID.String())
 				return nil, s.handleLoginError(r, f, x.WrapWithIdentityIDError(errors.WithStack(schema.NewLookupAlreadyUsed()), i.ID))
 			}
 		}
 	}
 
 	if !found {
+		s.d.BruteForceProtector().RecordSecondFactorFailure(bfCfg, sess.IdentityID.String())
 		return nil, s.handleLoginError(r, f, x.WrapWithIdentityIDError(errors.WithStack(schema.NewErrorValidationLookupInvalid()), i.ID))
 	}
 

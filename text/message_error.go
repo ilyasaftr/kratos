@@ -22,6 +22,7 @@ const (
 	ErrIDInitiatedBySomeoneElse      = "security_identity_mismatch"
 
 	ErrIDIdentityDisabled = "identity_disabled"
+	ErrIDLoginThrottled   = "login_throttled"
 
 	ErrIDCSRF = "security_csrf_violation"
 )

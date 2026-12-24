@@ -22,6 +22,7 @@ import (
 	"github.com/ory/kratos/hash"
 	"github.com/ory/kratos/identity"
 	"github.com/ory/kratos/schema"
+	"github.com/ory/kratos/selfservice/bruteforce"
 	"github.com/ory/kratos/selfservice/flow"
 	"github.com/ory/kratos/selfservice/flow/login"
 	"github.com/ory/kratos/selfservice/flowhelpers"
@@ -75,8 +76,14 @@ func (s *Strategy) Login(w http.ResponseWriter, r *http.Request, f *login.Flow, 
 	}
 
 	identifier := cmp.Or(p.Identifier, p.LegacyIdentifier)
+	bfCfg := s.d.Config().BruteForceProtection(ctx)
+	bfIP := bruteforce.ClientIP(r)
+	if delay := s.d.BruteForceProtector().CheckFirstFactor(bfCfg, identifier, bfIP); delay > 0 {
+		return nil, s.handleLoginError(r, f, p, schema.NewLoginThrottledError(delay))
+	}
 	i, c, err := s.d.PrivilegedIdentityPool().FindByCredentialsIdentifier(ctx, s.ID(), identifier)
 	if err != nil {
+		s.d.BruteForceProtector().RecordFirstFactorFailure(bfCfg, identifier, bfIP)
 		time.Sleep(x.RandomDelay(s.d.Config().HasherPbkdf2(ctx).ExpectedDuration, s.d.Config().HasherPbkdf2(ctx).ExpectedDeviation))
 		return nil, s.handleLoginError(r, f, p, errors.WithStack(schema.NewInvalidCredentialsError()))
 	}
@@ -108,6 +115,7 @@ func (s *Strategy) Login(w http.ResponseWriter, r *http.Request, f *login.Flow, 
 		}
 	} else {
 		if err := hash.Compare(ctx, []byte(p.Password), []byte(o.HashedPassword)); err != nil {
+			s.d.BruteForceProtector().RecordFirstFactorFailure(bfCfg, identifier, bfIP)
 			return nil, s.handleLoginError(r, f, p, errors.WithStack(x.WrapWithIdentityIDError(schema.NewInvalidCredentialsError(), i.ID)))
 		}
 

@@ -322,3 +322,16 @@ func NewErrorValidationIdentityDisabled() *Message {
 		Type: Error,
 	}
 }
+
+func NewErrorValidationLoginThrottled(retryAfterSeconds int) *Message {
+	return &Message{
+		ID:   ErrorValidationLoginThrottled,
+		Text: fmt.Sprintf("Please try again in %d seconds.", retryAfterSeconds),
+		Type: Error,
+		Context: context(map[string]any{
+			"retry_after":   retryAfterSeconds,
+			"retry_at":      time.Now().UTC().Add(time.Duration(retryAfterSeconds) * time.Second),
+			"retry_at_unix": time.Now().UTC().Add(time.Duration(retryAfterSeconds) * time.Second).Unix(),
+		}),
+	}
+}

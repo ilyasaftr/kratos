@@ -5,7 +5,9 @@ package schema_test
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -40,4 +42,20 @@ func TestGetKeysInOrder(t *testing.T) {
 			assert.Equal(t, tc.keys, actual)
 		})
 	}
+}
+
+// TestGetKeysInOrderLoadingGate pins the B2 v26.2.9 fix: GetKeysInOrder
+// goes through the same size cap and prevalidation as the compiler loader
+// instead of truncating and skipping the gate.
+func TestGetKeysInOrderLoadingGate(t *testing.T) {
+	t.Parallel()
+
+	cycle := "base64://" + base64.StdEncoding.EncodeToString([]byte(`{"$ref":"#"}`))
+	_, err := schema.GetKeysInOrder(context.Background(), cycle)
+	require.ErrorContains(t, err, "self-referential $ref")
+
+	oversized := "base64://" + base64.StdEncoding.EncodeToString([]byte(
+		`{"type":"object","description":"`+strings.Repeat("a", schema.MaxSchemaBodyBytes)+`"}`))
+	_, err = schema.GetKeysInOrder(context.Background(), oversized)
+	require.ErrorContains(t, err, "body exceeds")
 }

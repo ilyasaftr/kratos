@@ -1274,6 +1274,113 @@
                   "default": "1h",
                   "examples": ["1h", "1m", "1s"]
                 },
+                "brute_force_protection": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "description": "Login brute-force throttling (upstream v26.4.6/v26.4.31 shape). Klawu secure defaults: enabled, identifier 6/5m, ip 51/1m, second_factor 5/5m, backoff initial 1s max 15m. Set enabled: false to disable.",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean",
+                      "default": true
+                    },
+                    "identifier": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "max_failures": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "description": "Failed attempts tolerated inside the window before delays start."
+                        },
+                        "window": {
+                          "type": "string",
+                          "pattern": "^([0-9]+(ns|us|ms|s|m|h))+$",
+                          "description": "How long a failure count lives after its first failure."
+                        },
+                        "exponential_backoff": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "initial": {
+                              "type": "string",
+                              "pattern": "^([0-9]+(ns|us|ms|s|m|h))+$",
+                              "description": "First delay once max_failures is exceeded; doubles after every further failure."
+                            },
+                            "max": {
+                              "type": "string",
+                              "pattern": "^([0-9]+(ns|us|ms|s|m|h))+$",
+                              "description": "Maximum delay. There is no account lockout; the delay is capped here."
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "ip": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "max_failures": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "description": "Failed attempts tolerated inside the window before delays start."
+                        },
+                        "window": {
+                          "type": "string",
+                          "pattern": "^([0-9]+(ns|us|ms|s|m|h))+$",
+                          "description": "How long a failure count lives after its first failure."
+                        },
+                        "exponential_backoff": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "initial": {
+                              "type": "string",
+                              "pattern": "^([0-9]+(ns|us|ms|s|m|h))+$",
+                              "description": "First delay once max_failures is exceeded; doubles after every further failure."
+                            },
+                            "max": {
+                              "type": "string",
+                              "pattern": "^([0-9]+(ns|us|ms|s|m|h))+$",
+                              "description": "Maximum delay. There is no account lockout; the delay is capped here."
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "second_factor": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "max_failures": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "description": "Failed attempts tolerated inside the window before delays start."
+                        },
+                        "window": {
+                          "type": "string",
+                          "pattern": "^([0-9]+(ns|us|ms|s|m|h))+$",
+                          "description": "How long a failure count lives after its first failure."
+                        },
+                        "exponential_backoff": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "initial": {
+                              "type": "string",
+                              "pattern": "^([0-9]+(ns|us|ms|s|m|h))+$",
+                              "description": "First delay once max_failures is exceeded; doubles after every further failure."
+                            },
+                            "max": {
+                              "type": "string",
+                              "pattern": "^([0-9]+(ns|us|ms|s|m|h))+$",
+                              "description": "Maximum delay. There is no account lockout; the delay is capped here."
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
                 "style": {
                   "title": "Login Flow Style",
                   "description": "The style of the login flow. If set to `unified` the login flow will be a one-step process. If set to `identifier_first` (experimental!) the login flow will first ask for the identifier and then the credentials.",

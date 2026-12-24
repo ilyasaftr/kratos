@@ -33,6 +33,7 @@ import (
 	"github.com/ory/jsonschema/v3/httploader"
 	"github.com/ory/kratos/embedx"
 	"github.com/ory/kratos/request"
+	"github.com/ory/kratos/selfservice/bruteforce"
 	"github.com/ory/x/configx"
 	"github.com/ory/x/contextx"
 	"github.com/ory/x/corsx"
@@ -132,6 +133,7 @@ const (
 	ViperKeySecurityAccountEnumerationMitigate               = "security.account_enumeration.mitigate"
 	ViperKeySecurityDisallowRefInIdentitySchemas             = "security.disallow_ref_in_identity_schemas"
 	ViperKeySelfServiceLoginRequestLifespan                  = "selfservice.flows.login.lifespan"
+	ViperKeySelfServiceLoginBruteForceProtection             = "selfservice.flows.login.brute_force_protection"
 	ViperKeySelfServiceLoginAfter                            = "selfservice.flows.login.after"
 	ViperKeySelfServiceLoginBeforeHooks                      = "selfservice.flows.login.before.hooks"
 	ViperKeySelfServiceErrorUI                               = "selfservice.flows.error.ui_url"
@@ -1085,6 +1087,39 @@ func (p *Config) SelfServiceBrowserAllowedReturnToDomains(ctx context.Context) (
 	}
 
 	return us
+}
+
+// BruteForceProtection returns the login brute-force throttling config
+// (upstream v26.4.6 identifier/ip, v26.4.31 second_factor). Upstream
+// publishes no defaults and requires explicit configuration; Klawu ships
+// secure defaults (the Ory Console starting values) so protection is on
+// unless explicitly disabled with
+// selfservice.flows.login.brute_force_protection.enabled: false.
+// Defaults: identifier 6 failures/5m, ip 51/1m, second_factor 5/5m, each
+// with exponential backoff initial 1s doubling to max 15m. A group set to
+// max_failures: 0 in config is invalid and not throttled; to disable one
+// group only, that is currently not supported, disable the whole feature.
+func (p *Config) BruteForceProtection(ctx context.Context) bruteforce.Config {
+	pp := p.GetProvider(ctx)
+	base := ViperKeySelfServiceLoginBruteForceProtection
+	group := func(name string, def bruteforce.GroupConfig) *bruteforce.GroupConfig {
+		g := &bruteforce.GroupConfig{
+			MaxFailures: pp.IntF(base+"."+name+".max_failures", def.MaxFailures),
+			Window:      pp.DurationF(base+"."+name+".window", def.Window),
+			Initial:     pp.DurationF(base+"."+name+".exponential_backoff.initial", def.Initial),
+			Max:         pp.DurationF(base+"."+name+".exponential_backoff.max", def.Max),
+		}
+		if !g.Valid() {
+			return nil
+		}
+		return g
+	}
+	return bruteforce.Config{
+		Enabled:      pp.BoolF(base+".enabled", true),
+		Identifier:   group("identifier", bruteforce.GroupConfig{MaxFailures: 6, Window: 5 * time.Minute, Initial: time.Second, Max: 15 * time.Minute}),
+		IP:           group("ip", bruteforce.GroupConfig{MaxFailures: 51, Window: time.Minute, Initial: time.Second, Max: 15 * time.Minute}),
+		SecondFactor: group("second_factor", bruteforce.GroupConfig{MaxFailures: 5, Window: 5 * time.Minute, Initial: time.Second, Max: 15 * time.Minute}),
+	}
 }
 
 func (p *Config) SelfServiceFlowLoginRequestLifespan(ctx context.Context) time.Duration {

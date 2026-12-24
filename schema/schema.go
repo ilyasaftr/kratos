@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"io"
 	"net/url"
 	"strings"
@@ -136,12 +137,28 @@ func GetKeysInOrder(ctx context.Context, schemaRef string) ([]string, error) {
 	keysInOrder, ok := orderedKeyCache[schemaRef]
 	orderedKeyCacheMutex.RUnlock()
 	if !ok {
+		// Same loading gate as NewCompilerWithURL: SSRF-guarded HTTP
+		// client, hard body cap with rejection (not truncation), and
+		// structural prevalidation. This path previously bypassed all
+		// three (B2 v26.2.9 partial).
+		ctx = ensureGuardedHTTPClient(ctx)
 		sio, err := jsonschema.LoadURL(ctx, schemaRef)
 		if err != nil {
 			return nil, errors.WithStack(err)
 		}
-		schema, err := io.ReadAll(io.LimitReader(sio, 1024*1024))
+		defer func() { _ = sio.Close() }()
+		schema, err := io.ReadAll(io.LimitReader(sio, MaxSchemaBodyBytes+1))
 		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+		if len(schema) > MaxSchemaBodyBytes {
+			return nil, errors.Errorf("identity schema rejected: body exceeds %d bytes", MaxSchemaBodyBytes)
+		}
+		var doc any
+		if err := json.Unmarshal(schema, &doc); err != nil {
+			return nil, errors.WithStack(err)
+		}
+		if err := preValidateSchema(doc); err != nil {
 			return nil, errors.WithStack(err)
 		}
 
