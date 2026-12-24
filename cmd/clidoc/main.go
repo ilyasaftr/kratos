@@ -283,6 +283,7 @@ func sortMessages() []*text.Message {
 func writeMessages(path string, sortedMessages []*text.Message) error {
 	// The docs action generates into an empty directory, so the target
 	// file (and its parent) may not exist yet.
+	// #nosec G703 -- output path is operator-supplied CLI argument
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
