@@ -22,6 +22,7 @@ import (
 	"github.com/ory/kratos/driver/config"
 	"github.com/ory/kratos/hash"
 	"github.com/ory/kratos/identity"
+	"github.com/ory/kratos/selfservice/bruteforce"
 	"github.com/ory/kratos/selfservice/errorx"
 	"github.com/ory/kratos/selfservice/flow/login"
 	"github.com/ory/kratos/selfservice/flow/registration"
@@ -45,6 +46,7 @@ type dependencies interface {
 	otelx.Provider
 	jsonnetsecure.VMProvider
 	config.Provider
+	bruteforce.Provider
 	continuity.ManagementProvider
 
 	x.CookieProvider

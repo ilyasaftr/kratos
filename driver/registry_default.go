@@ -33,6 +33,7 @@ import (
 	"github.com/ory/kratos/persistence"
 	"github.com/ory/kratos/persistence/sql"
 	"github.com/ory/kratos/schema"
+	"github.com/ory/kratos/selfservice/bruteforce"
 	"github.com/ory/kratos/selfservice/errorx"
 	"github.com/ory/kratos/selfservice/flow"
 	"github.com/ory/kratos/selfservice/flow/login"
@@ -156,6 +157,8 @@ type RegistryDefault struct {
 	selfserviceLogoutHandler *logout.Handler
 
 	selfserviceStrategies            []any
+	bruteForceProtector              *bruteforce.Protector
+	bruteForceOnce                   sync.Once
 	replacementSelfserviceStrategies []NewStrategy
 
 	hydra initOnce[hydra.Hydra]
@@ -165,6 +168,15 @@ type RegistryDefault struct {
 	jsonnetVMProvider initOnce[jsonnetsecure.VMProvider]
 	jsonnetPool       jsonnetsecure.Pool
 	jwkFetcher        initOnce[*jwksx.FetcherNext]
+}
+
+// BruteForceProtector returns the process-wide login throttle counters,
+// shared by the password, code, totp and lookup strategies.
+func (m *RegistryDefault) BruteForceProtector() *bruteforce.Protector {
+	m.bruteForceOnce.Do(func() {
+		m.bruteForceProtector = bruteforce.NewProtector()
+	})
+	return m.bruteForceProtector
 }
 
 func (m *RegistryDefault) JsonnetVM(ctx context.Context) (jsonnetsecure.VM, error) {

@@ -25,6 +25,7 @@ import (
 	"github.com/ory/kratos/driver/config"
 	"github.com/ory/kratos/identity"
 	"github.com/ory/kratos/schema"
+	"github.com/ory/kratos/selfservice/bruteforce"
 	"github.com/ory/kratos/selfservice/errorx"
 	"github.com/ory/kratos/selfservice/flow"
 	"github.com/ory/kratos/selfservice/flow/login"
@@ -73,6 +74,7 @@ type (
 		transaction.PersistenceProvider
 
 		config.Provider
+		bruteforce.Provider
 
 		session.HandlerProvider
 		session.ManagementProvider

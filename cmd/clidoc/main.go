@@ -204,6 +204,7 @@ func init() {
 		"NewErrorValidationEmail":                                      text.NewErrorValidationEmail("{value}"),
 		"NewErrorValidationPhone":                                      text.NewErrorValidationPhone("{value}"),
 		"NewErrorValidationIdentityDisabled":                           text.NewErrorValidationIdentityDisabled(),
+		"NewErrorValidationLoginThrottled":                             text.NewErrorValidationLoginThrottled(60),
 		"NewErrorValidationSettingsTooManyAddressChanges":              text.NewErrorValidationSettingsTooManyAddressChanges(),
 	}
 }

@@ -190,6 +190,7 @@ const (
 	ErrorValidationLoginLinkedCredentialsDoNotMatch                     // 4010009
 	ErrorValidationLoginAddressUnknown                                  // 4010010
 	ErrorValidationIdentityDisabled                                     // 4010011
+	ErrorValidationLoginThrottled                                       // 4010012
 )
 
 const (

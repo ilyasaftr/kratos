@@ -1686,3 +1686,42 @@ func TestCredentialParameters(t *testing.T) {
 		}
 	}
 }
+
+func TestBruteForceProtectionConfig(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("case=secure defaults when unconfigured", func(t *testing.T) {
+		conf := config.MustNew(t, logrusx.New("", ""), &contextx.Default{},
+			configx.WithConfigFiles("stub/.kratos.yaml"))
+		c := conf.BruteForceProtection(ctx)
+		assert.True(t, c.Enabled)
+		require.NotNil(t, c.Identifier)
+		assert.Equal(t, 6, c.Identifier.MaxFailures)
+		assert.Equal(t, 5*time.Minute, c.Identifier.Window)
+		assert.Equal(t, time.Second, c.Identifier.Initial)
+		assert.Equal(t, 15*time.Minute, c.Identifier.Max)
+		require.NotNil(t, c.IP)
+		assert.Equal(t, 51, c.IP.MaxFailures)
+		assert.Equal(t, time.Minute, c.IP.Window)
+		require.NotNil(t, c.SecondFactor)
+		assert.Equal(t, 5, c.SecondFactor.MaxFailures)
+		assert.Equal(t, 5*time.Minute, c.SecondFactor.Window)
+	})
+
+	t.Run("case=explicit config overrides and can disable", func(t *testing.T) {
+		conf := config.MustNew(t, logrusx.New("", ""), &contextx.Default{},
+			configx.WithConfigFiles("stub/.kratos.yaml"),
+			configx.WithValues(map[string]interface{}{
+				"selfservice.flows.login.brute_force_protection.enabled":                               false,
+				"selfservice.flows.login.brute_force_protection.identifier.max_failures":               3,
+				"selfservice.flows.login.brute_force_protection.second_factor.exponential_backoff.max": "1h",
+			}))
+		c := conf.BruteForceProtection(ctx)
+		assert.False(t, c.Enabled)
+		require.NotNil(t, c.Identifier)
+		assert.Equal(t, 3, c.Identifier.MaxFailures)
+		require.NotNil(t, c.SecondFactor)
+		assert.Equal(t, time.Hour, c.SecondFactor.Max)
+	})
+}

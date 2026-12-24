@@ -50,11 +50,19 @@ type ValidationProvider interface {
 	PasswordValidator() Validator
 }
 
-var (
-	_                       Validator = new(DefaultPasswordValidator)
-	ErrNetworkFailure                 = herodot.ErrUpstreamError().WithError("Leaked password server unavailable").WithReasonf("Unable to check if password has been leaked because an unexpected network error occurred")
-	ErrUnexpectedStatusCode           = herodot.ErrUpstreamError().WithError("Leaked password server unavailable").WithReasonf("Unexpected status code from haveibeenpwned.com")
-)
+var _ Validator = new(DefaultPasswordValidator)
+
+// ErrNetworkFailure and ErrUnexpectedStatusCode are constructors, not
+// shared globals: herodot's With* methods mutate the receiver, so a shared
+// instance would leak details across requests (upstream v26.2.5).
+// errors.Is matching works via DefaultError.Is field comparison.
+func ErrNetworkFailure() *herodot.DefaultError {
+	return herodot.ErrUpstreamError().WithError("Leaked password server unavailable").WithReasonf("Unable to check if password has been leaked because an unexpected network error occurred")
+}
+
+func ErrUnexpectedStatusCode() *herodot.DefaultError {
+	return herodot.ErrUpstreamError().WithError("Leaked password server unavailable").WithReasonf("Unexpected status code from haveibeenpwned.com")
+}
 
 // DefaultPasswordValidator implements Validator. It is based on best
 // practices as defined in the following blog posts:
@@ -131,12 +139,12 @@ func (s *DefaultPasswordValidator) fetch(ctx context.Context, hpw []byte, apiDNS
 	}
 	res, err := s.reg.HTTPClient(ctx, httpx.ResilientClientWithConnectionTimeout(time.Second)).Do(req)
 	if err != nil {
-		return 0, errors.Wrapf(ErrNetworkFailure, "%s", err)
+		return 0, errors.Wrapf(ErrNetworkFailure(), "%s", err)
 	}
 	defer func() { _ = res.Body.Close() }()
 
 	if res.StatusCode != http.StatusOK {
-		return 0, errors.Wrapf(ErrUnexpectedStatusCode, "%d", res.StatusCode)
+		return 0, errors.Wrapf(ErrUnexpectedStatusCode(), "%d", res.StatusCode)
 	}
 
 	var thisCount int64
@@ -169,7 +177,7 @@ func (s *DefaultPasswordValidator) fetch(ctx context.Context, hpw []byte, apiDNS
 	// request, so it has to be classified as one to stay subject to
 	// ignore_network_errors.
 	if err := sc.Err(); err != nil {
-		return 0, errors.Wrapf(ErrNetworkFailure, "unable to read the response body: %s", err)
+		return 0, errors.Wrapf(ErrNetworkFailure(), "unable to read the response body: %s", err)
 	}
 
 	s.hashes.SetWithTTL(b20(hpw), thisCount, 1, hashCacheItemTTL)
@@ -222,7 +230,7 @@ func (s *DefaultPasswordValidator) validate(ctx context.Context, identifier, pas
 	if !ok {
 		var err error
 		c, err = s.fetch(ctx, hpw, passwordPolicyConfig.HaveIBeenPwnedHost)
-		if (errors.Is(err, ErrNetworkFailure) || errors.Is(err, ErrUnexpectedStatusCode)) && passwordPolicyConfig.IgnoreNetworkErrors {
+		if (errors.Is(err, ErrNetworkFailure()) || errors.Is(err, ErrUnexpectedStatusCode())) && passwordPolicyConfig.IgnoreNetworkErrors {
 			return nil
 		} else if err != nil {
 			return err

@@ -19,6 +19,7 @@ import (
 	"github.com/ory/kratos/driver/config"
 	"github.com/ory/kratos/identity"
 	"github.com/ory/kratos/schema"
+	"github.com/ory/kratos/selfservice/bruteforce"
 	"github.com/ory/kratos/selfservice/flow"
 	"github.com/ory/kratos/selfservice/flow/login"
 	"github.com/ory/kratos/selfservice/strategy/idfirst"
@@ -274,8 +275,25 @@ func (s *Strategy) Login(w http.ResponseWriter, r *http.Request, f *login.Flow, 
 		}
 		return nil, nil
 	case flow.StateEmailSent:
+		// First-factor code verification is throttled per identifier + IP
+		// (upstream v26.4.6 covers the code method). Code as second factor
+		// is not part of the second_factor group upstream, so AAL2 code
+		// attempts are not counted here.
+		bfCfg := s.deps.Config().BruteForceProtection(ctx)
+		bfIdentifier := maybeNormalizeEmail(cmp.Or(p.Address, p.Identifier))
+		bfIP := bruteforce.ClientIP(r)
+		if f.RequestedAAL == identity.AuthenticatorAssuranceLevel1 {
+			if delay := s.deps.BruteForceProtector().CheckFirstFactor(bfCfg, bfIdentifier, bfIP); delay > 0 {
+				return nil, s.HandleLoginError(r, f, &p, schema.NewLoginThrottledError(delay), true)
+			}
+		}
 		i, err := s.loginVerifyCode(ctx, f, &p, sess)
 		if err != nil {
+			if f.RequestedAAL == identity.AuthenticatorAssuranceLevel1 {
+				if codeCred := new(schema.ValidationError); errors.As(err, &codeCred) && len(codeCred.Messages) > 0 && codeCred.Messages[0].ID == text.ErrorValidationLoginCodeInvalidOrAlreadyUsed {
+					s.deps.BruteForceProtector().RecordFirstFactorFailure(bfCfg, bfIdentifier, bfIP)
+				}
+			}
 			return nil, s.HandleLoginError(r, f, &p, err, true)
 		}
 		return i, nil

@@ -116,6 +116,11 @@ func (s *Strategy) Login(_ http.ResponseWriter, r *http.Request, f *login.Flow, 
 		return nil, s.handleLoginError(r, f, err)
 	}
 
+	bfCfg := s.d.Config().BruteForceProtection(ctx)
+	if delay := s.d.BruteForceProtector().CheckSecondFactor(bfCfg, sess.IdentityID.String()); delay > 0 {
+		return nil, s.handleLoginError(r, f, schema.NewLoginThrottledError(delay))
+	}
+
 	i, c, err := s.d.PrivilegedIdentityPool().FindByCredentialsIdentifier(ctx, s.ID(), sess.IdentityID.String())
 	if err != nil {
 		return nil, s.handleLoginError(r, f, errors.WithStack(schema.NewNoTOTPDeviceRegistered()))
@@ -132,6 +137,7 @@ func (s *Strategy) Login(_ http.ResponseWriter, r *http.Request, f *login.Flow, 
 	}
 
 	if !ValidateCode(p.TOTPCode, key) {
+		s.d.BruteForceProtector().RecordSecondFactorFailure(bfCfg, sess.IdentityID.String())
 		return nil, s.handleLoginError(r, f, x.WrapWithIdentityIDError(errors.WithStack(schema.NewTOTPVerifierWrongError("#/")), i.ID))
 	}
 
