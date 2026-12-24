@@ -125,7 +125,7 @@ context("OpenID Provider", () => {
     })
 
     // use the hydra origin to make a new OAuth request from it
-    cy.visit("http://localhost:4744/health/ready").then(() => {
+    cy.request("http://localhost:4744/health/ready").then(() => {
       // we don't want to redirect here since we only want the login challenge from hydra
       // we reusing the challenge to navigate to the registration page
       cy.request({
@@ -139,11 +139,12 @@ context("OpenID Provider", () => {
           )
         })
         .then((login_challenge) => {
-          cy.visit(
-            APP_URL +
+          cy.window().then((win) => {
+            win.location.href =
+              APP_URL +
               "/self-service/registration/browser?login_challenge=" +
-              login_challenge,
-          )
+              login_challenge
+          })
         })
     })
 

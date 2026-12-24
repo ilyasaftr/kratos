@@ -75,53 +75,32 @@ context("OIDC Provider 2FA", () => {
       it("should be be asked to sign in with 2fa if set up", () => {
         let url = oauth2.getDefaultAuthorizeURL(client)
 
-        cy.visit(url).then(() => {
-          // kratos login ui
-          cy.get("[name=identifier]").type(email)
-          cy.get("[name=password]").type(password)
-          cy.get("[type=submit]").click()
-
-          cy.get('input[name="totp_code"]').then(($e) => {
-            cy.wrap($e).type(
-              new TOTP({
-                secret,
-                algorithm: "SHA512",
-              }).generate(),
-            )
+        cy.window()
+          .then((win) => {
+            win.location.href = url
           })
-          cy.get('*[name="method"][value="totp"]').click()
+          .then(() => {
+            // kratos login ui
+            cy.get("[name=identifier]").type(email)
+            cy.get("[name=password]").type(password)
+            cy.get("[type=submit]").click()
 
-          // consent ui
-          cy.get("#openid").click()
-          cy.get("#offline").click()
-          cy.get("#accept").click()
+            cy.get('input[name="totp_code"]').then(($e) => {
+              cy.wrap($e).type(
+                new TOTP({
+                  secret,
+                  algorithm: "SHA512",
+                }).generate(),
+              )
+            })
+            cy.get('*[name="method"][value="totp"]').click()
 
-          let scope = ["offline", "openid"]
-          httpbin.checkToken(client, scope, (token: any) => {
-            expect(token).to.have.property("access_token")
-            expect(token).to.have.property("id_token")
-            expect(token).to.have.property("refresh_token")
-            expect(token).to.have.property("token_type")
-            expect(token).to.have.property("expires_in")
-            expect(token.scope).to.equal("offline openid")
-            let idToken = JSON.parse(
-              decodeURIComponent(
-                escape(window.atob(token.id_token.split(".")[1])),
-              ),
-            )
-            expect(idToken).to.have.property("amr")
-            expect(idToken.amr).to.deep.equal(["password", "totp"])
-          })
-
-          // We shouldn't need to authenticate again
-          url = oauth2.getDefaultAuthorizeURL(client)
-
-          cy.visit(url).then(() => {
-            // We get the consent screen instead of login
+            // consent ui
             cy.get("#openid").click()
             cy.get("#offline").click()
             cy.get("#accept").click()
 
+            let scope = ["offline", "openid"]
             httpbin.checkToken(client, scope, (token: any) => {
               expect(token).to.have.property("access_token")
               expect(token).to.have.property("id_token")
@@ -137,8 +116,37 @@ context("OIDC Provider 2FA", () => {
               expect(idToken).to.have.property("amr")
               expect(idToken.amr).to.deep.equal(["password", "totp"])
             })
+
+            // We shouldn't need to authenticate again
+            url = oauth2.getDefaultAuthorizeURL(client)
+
+            cy.window()
+              .then((win) => {
+                win.location.href = url
+              })
+              .then(() => {
+                // We get the consent screen instead of login
+                cy.get("#openid").click()
+                cy.get("#offline").click()
+                cy.get("#accept").click()
+
+                httpbin.checkToken(client, scope, (token: any) => {
+                  expect(token).to.have.property("access_token")
+                  expect(token).to.have.property("id_token")
+                  expect(token).to.have.property("refresh_token")
+                  expect(token).to.have.property("token_type")
+                  expect(token).to.have.property("expires_in")
+                  expect(token.scope).to.equal("offline openid")
+                  let idToken = JSON.parse(
+                    decodeURIComponent(
+                      escape(window.atob(token.id_token.split(".")[1])),
+                    ),
+                  )
+                  expect(idToken).to.have.property("amr")
+                  expect(idToken.amr).to.deep.equal(["password", "totp"])
+                })
+              })
           })
-        })
       })
     })
   })
