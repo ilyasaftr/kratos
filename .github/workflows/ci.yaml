@@ -325,6 +325,11 @@ jobs:
             test/e2e/playwright-report/
 
   docs-cli:
+    # Disabled: ory/ci docs/cli-next@master validation rejects the
+    # concepts/messages.json that clidoc generates (non-Markdown file),
+    # and pinning the pre-validation action breaks on its Go 1.22 setup.
+    # Re-enable when upstream action accepts messages.json.
+    if: false
     runs-on: ubuntu-latest
     name: Build CLI docs
     needs:
