@@ -7,10 +7,12 @@ import (
 	"bytes"
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -132,7 +134,7 @@ func TestPasskeyMLDSAAndFallback(t *testing.T) {
 		offer[i] = protocol.CredentialParameter{Type: protocol.PublicKeyCredentialType, Algorithm: a}
 	}
 	require.Equal(t, webauthncose.AlgMLDSA87, offer[0].Algorithm)
-	require.Equal(t, []webauthncose.COSEAlgorithmIdentifier{webauthncose.AlgMLDSA87, webauthncose.AlgES256, webauthncose.AlgRS256}, config.DefaultCredentialParameters)
+	require.Equal(t, []webauthncose.COSEAlgorithmIdentifier{webauthncose.AlgMLDSA87, webauthncose.AlgMLDSA65, webauthncose.AlgMLDSA44, webauthncose.AlgES512, webauthncose.AlgES384, webauthncose.AlgEdDSA, webauthncose.AlgES256, webauthncose.AlgRS256}, config.DefaultCredentialParameters)
 
 	t.Run("case=ML-DSA-87 registration and login", func(t *testing.T) {
 		priv, err := mldsa.GenerateKey(mldsa.MLDSA87())
@@ -149,6 +151,79 @@ func TestPasskeyMLDSAAndFallback(t *testing.T) {
 			sig, err := priv.Sign(rand.Reader, msg, crypto.Hash(0))
 			require.NoError(t, err)
 			return sig
+		})
+	})
+
+	for _, tc := range []struct {
+		name   string
+		alg    int64
+		params mldsa.Parameters
+	}{
+		{"ML-DSA-65", -49, mldsa.MLDSA65()},
+		{"ML-DSA-44", -48, mldsa.MLDSA44()},
+	} {
+		t.Run("case="+tc.name+" registration and login", func(t *testing.T) {
+			priv, err := mldsa.GenerateKey(tc.params)
+			require.NoError(t, err)
+			coseKey, err := cbor.Marshal(map[int64]any{1: 7, 3: tc.alg, -1: priv.PublicKey().Bytes()})
+			require.NoError(t, err)
+			u := &virtualUser{}
+			credID := []byte(tc.name + "-credential-id")
+			stored, err := virtualRegister(t, web, u, credID, coseKey, offer)
+			require.NoError(t, err)
+			assert.Equal(t, tc.alg, stored.Algorithm)
+			virtualLogin(t, web, u, credID, func(msg []byte) []byte {
+				sig, err := priv.Sign(rand.Reader, msg, crypto.Hash(0))
+				require.NoError(t, err)
+				return sig
+			})
+		})
+	}
+
+	for _, tc := range []struct {
+		name  string
+		alg   int64
+		curve elliptic.Curve
+		crv   int64
+		size  int
+		hash  func([]byte) []byte
+	}{
+		{"ES512", -36, elliptic.P521(), 3, 66, func(b []byte) []byte { h := sha512.Sum512(b); return h[:] }},
+		{"ES384", -35, elliptic.P384(), 2, 48, func(b []byte) []byte { h := sha512.Sum384(b); return h[:] }},
+	} {
+		t.Run("case="+tc.name+" registration and login", func(t *testing.T) {
+			priv, err := ecdsa.GenerateKey(tc.curve, rand.Reader)
+			require.NoError(t, err)
+			x, y := make([]byte, tc.size), make([]byte, tc.size)
+			priv.PublicKey.X.FillBytes(x)
+			priv.PublicKey.Y.FillBytes(y)
+			coseKey, err := cbor.Marshal(map[int64]any{1: 2, 3: tc.alg, -1: tc.crv, -2: x, -3: y})
+			require.NoError(t, err)
+			u := &virtualUser{}
+			credID := []byte(tc.name + "-credential-id")
+			stored, err := virtualRegister(t, web, u, credID, coseKey, offer)
+			require.NoError(t, err)
+			assert.Equal(t, tc.alg, stored.Algorithm)
+			virtualLogin(t, web, u, credID, func(msg []byte) []byte {
+				sig, err := ecdsa.SignASN1(rand.Reader, priv, tc.hash(msg))
+				require.NoError(t, err)
+				return sig
+			})
+		})
+	}
+
+	t.Run("case=EdDSA registration and login", func(t *testing.T) {
+		pub, priv, err := ed25519.GenerateKey(rand.Reader)
+		require.NoError(t, err)
+		coseKey, err := cbor.Marshal(map[int64]any{1: 1, 3: -8, -1: 6, -2: []byte(pub)})
+		require.NoError(t, err)
+		u := &virtualUser{}
+		credID := []byte("eddsa-credential-id")
+		stored, err := virtualRegister(t, web, u, credID, coseKey, offer)
+		require.NoError(t, err)
+		assert.Equal(t, int64(-8), stored.Algorithm)
+		virtualLogin(t, web, u, credID, func(msg []byte) []byte {
+			return ed25519.Sign(priv, msg)
 		})
 	})
 
@@ -181,18 +256,18 @@ func TestPasskeyMLDSAAndFallback(t *testing.T) {
 		require.Error(t, err)
 	})
 
-	// Middle-tier stored credentials are rejected at login even though the
-	// authenticator could still sign with them: ML-DSA-44 (-48), ML-DSA-65
-	// (-49) and ES384 (-35) are not in the allowed set, so they never reach
-	// assertion verification. (Rejection test only; no acceptance path.)
-	t.Run("case=stored middle-tier credential rejected", func(t *testing.T) {
-		for _, alg := range []int64{-48, -49, -35, -8} {
-			stored := identity.CredentialWebAuthn{ID: []byte("middle-tier"), Algorithm: alg, IsPasswordless: true}
+	// Stored credentials outside the ladder are rejected at login even
+	// though the authenticator could still sign with them: unknown or
+	// unoffered identifiers never reach assertion verification.
+	// (Rejection test only; no acceptance path.)
+	t.Run("case=stored non-ladder credential rejected", func(t *testing.T) {
+		for _, alg := range []int64{-37, -258, -259, 0} {
+			stored := identity.CredentialWebAuthn{ID: []byte("non-ladder"), Algorithm: alg, IsPasswordless: true}
 			assert.False(t, stored.IsAllowedAlgorithm(), "alg %d", alg)
 			assert.Empty(t, identity.CredentialsWebAuthn{stored}.ToWebAuthn(), "alg %d", alg)
 			assert.Empty(t, identity.CredentialsWebAuthn{stored}.PasswordlessOnly(nil), "alg %d", alg)
 		}
-		for _, alg := range []int64{-50, -7, -257} {
+		for _, alg := range []int64{-50, -49, -48, -36, -35, -8, -7, -257} {
 			stored := identity.CredentialWebAuthn{ID: []byte("allowed"), Algorithm: alg, IsPasswordless: true}
 			assert.True(t, stored.IsAllowedAlgorithm(), "alg %d", alg)
 			assert.Len(t, identity.CredentialsWebAuthn{stored}.ToWebAuthn(), 1, "alg %d", alg)
