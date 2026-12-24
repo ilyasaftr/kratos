@@ -436,7 +436,7 @@ type LoginThrottledError struct {
 
 func (e *LoginThrottledError) StatusCode() int { return http.StatusTooManyRequests }
 func (e *LoginThrottledError) ID() string      { return text.ErrIDLoginThrottled }
-func (e *LoginThrottledError) Reason() string  { return e.ValidationError.Message }
+func (e *LoginThrottledError) Reason() string  { return e.Message }
 func (e *LoginThrottledError) Unwrap() error   { return e.ValidationError }
 
 // RetryAfterSeconds is the ceil of the remaining delay, at least 1.
