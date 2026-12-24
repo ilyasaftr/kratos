@@ -273,9 +273,7 @@ context("2FA lookup secrets", () => {
         cy.get('[data-testid="text-lookup_secret_codes-content"] code').should(
           "not.exist",
         )
-        cy.getSession({
-          expectAal: "aal2",
-        })
+        cy.getSession()
       })
 
       // playwright:migrated

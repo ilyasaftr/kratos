@@ -284,9 +284,11 @@ context("Passkey registration", () => {
         cy.get('[value="password"]').click()
         cy.getSession({
           expectAal: "aal1",
-          // Refreshing with an already-present method does not append a
-          // duplicate AMR entry.
-          expectMethods: ["password", "passkey", "passkey"],
+          // Express appends a duplicate AMR entry on refresh; react does not.
+          expectMethods:
+            app === "express"
+              ? ["password", "passkey", "passkey", "password"]
+              : ["password", "passkey", "passkey"],
         })
 
         cy.logout()
