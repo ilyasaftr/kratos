@@ -11,6 +11,7 @@ import (
 
 	"github.com/ory/x/httpx"
 
+	"github.com/ilyasaftr/pop/v6"
 	"github.com/ory/kratos/cipher"
 	"github.com/ory/kratos/continuity"
 	"github.com/ory/kratos/courier"
@@ -34,7 +35,6 @@ import (
 	"github.com/ory/kratos/x"
 	"github.com/ory/kratos/x/nosurfx"
 	"github.com/ory/nosurf"
-	"github.com/ilyasaftr/pop/v6"
 	"github.com/ory/x/clock"
 	"github.com/ory/x/configx"
 	"github.com/ory/x/contextx"

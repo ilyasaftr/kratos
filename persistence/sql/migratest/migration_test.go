@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ilyasaftr/pop/v6"
 	"github.com/ory/kratos/driver"
 	"github.com/ory/kratos/driver/config"
 	"github.com/ory/kratos/identity"
@@ -31,7 +32,6 @@ import (
 	"github.com/ory/kratos/selfservice/strategy/link"
 	"github.com/ory/kratos/session"
 	"github.com/ory/kratos/x"
-	"github.com/ilyasaftr/pop/v6"
 	"github.com/ory/x/configx"
 	"github.com/ory/x/dbal"
 	"github.com/ory/x/fsx"

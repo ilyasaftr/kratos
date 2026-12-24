@@ -10,11 +10,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ilyasaftr/pop/v6"
 	"github.com/ory/kratos/driver/config"
 	"github.com/ory/kratos/embedx"
 	"github.com/ory/kratos/identity"
 	"github.com/ory/kratos/schema"
-	"github.com/ilyasaftr/pop/v6"
 	"github.com/ory/x/clock"
 	"github.com/ory/x/configx"
 	"github.com/ory/x/contextx"

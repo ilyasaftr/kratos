@@ -12,8 +12,8 @@ import (
 	"github.com/gofrs/uuid"
 	"github.com/pkg/errors"
 
-	"github.com/ory/kratos/selfservice/sessiontokenexchange"
 	"github.com/ilyasaftr/pop/v6"
+	"github.com/ory/kratos/selfservice/sessiontokenexchange"
 	"github.com/ory/x/dbal"
 	"github.com/ory/x/otelx"
 	"github.com/ory/x/sqlcon"

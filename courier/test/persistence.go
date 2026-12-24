@@ -17,9 +17,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 
+	"github.com/ilyasaftr/pop/v6"
 	"github.com/ory/kratos/courier"
 	"github.com/ory/kratos/x"
-	"github.com/ilyasaftr/pop/v6"
 	keysetpagination "github.com/ory/x/pagination/keysetpagination_v2"
 	"github.com/ory/x/sqlcon"
 )

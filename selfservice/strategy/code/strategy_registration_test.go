@@ -24,6 +24,7 @@ import (
 	"github.com/ory/x/configx"
 	"github.com/ory/x/sqlxx"
 
+	"github.com/ilyasaftr/pop/v6"
 	"github.com/ory/kratos/courier"
 	"github.com/ory/kratos/driver"
 	"github.com/ory/kratos/driver/config"
@@ -37,7 +38,6 @@ import (
 	"github.com/ory/kratos/selfservice/strategy/code"
 	"github.com/ory/kratos/ui/node"
 	"github.com/ory/kratos/x/nosurfx"
-	"github.com/ilyasaftr/pop/v6"
 	"github.com/ory/x/assertx"
 	"github.com/ory/x/snapshotx"
 	"github.com/ory/x/sqlcon"

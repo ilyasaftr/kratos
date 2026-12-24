@@ -12,9 +12,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ilyasaftr/pop/v6"
 	"github.com/ory/kratos/identity"
 	"github.com/ory/kratos/persistence"
-	"github.com/ilyasaftr/pop/v6"
 	"github.com/ory/x/dbal"
 	"github.com/ory/x/otelx"
 	"github.com/ory/x/sqlcon"
