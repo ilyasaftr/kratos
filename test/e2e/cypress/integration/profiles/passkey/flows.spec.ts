@@ -284,7 +284,9 @@ context("Passkey registration", () => {
         cy.get('[value="password"]').click()
         cy.getSession({
           expectAal: "aal1",
-          expectMethods: ["password", "passkey", "passkey", "password"],
+          // Refreshing with an already-present method does not append a
+          // duplicate AMR entry.
+          expectMethods: ["password", "passkey", "passkey"],
         })
 
         cy.logout()

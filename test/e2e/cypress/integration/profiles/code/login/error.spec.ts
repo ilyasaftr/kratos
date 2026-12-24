@@ -60,16 +60,16 @@ context("Login error messages with code method", () => {
       })
 
       // playwright:migrated
-      it("should show error message when account identifier does not exist", () => {
+      it("should not reveal whether the account identifier exists", () => {
+        // Enumeration mitigation (165a141ea): an unknown identifier gets the
+        // same "code sent" response as a known one, never 4000035.
         const email = gen.email()
 
         cy.get(Selectors[app]["identity"]).type(email)
         cy.submitCodeForm(app)
 
-        cy.get('[data-testid="ui/message/4000035"]').should(
-          "contain",
-          "This account does not exist or has not setup sign in with code.",
-        )
+        cy.get('[data-testid="ui/message/1010014"]').should("exist")
+        cy.get('[data-testid="ui/message/4000035"]').should("not.exist")
       })
 
       // playwright:migrated
@@ -119,10 +119,13 @@ context("Login error messages with code method", () => {
         if (app !== "express") {
           cy.wait("@login")
         }
-        cy.get('[data-testid="ui/message/4000035"]').should(
+        // Enumeration mitigation: a changed/unknown identifier surfaces as a
+        // generic invalid-code error, never 4000035.
+        cy.get('[data-testid="ui/message/4010008"]').should(
           "contain",
-          "This account does not exist or has not setup sign in with code.",
+          "The login code is invalid or has already been used. Please try again.",
         )
+        cy.get('[data-testid="ui/message/4000035"]').should("not.exist")
       })
 
       // playwright:migrated

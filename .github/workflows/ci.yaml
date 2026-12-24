@@ -157,6 +157,9 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: ory/kratos-selfservice-ui-react-native
+          # Pinned to the release matching this Kratos base; unpinned main
+          # drifted settings testids and broke the mobile Cypress specs.
+          ref: v26.2.0
           path: react-native-ui
       - run: |
           cd react-native-ui
@@ -166,6 +169,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: ory/kratos-selfservice-ui-node
+          ref: v26.2.0
           path: node-ui
       - run: |
           cd node-ui
@@ -264,6 +268,9 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: ory/kratos-selfservice-ui-react-native
+          # Pinned to the release matching this Kratos base; unpinned main
+          # drifted settings testids and broke the mobile Cypress specs.
+          ref: v26.2.0
           path: react-native-ui
       - run: |
           cd react-native-ui
@@ -273,6 +280,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: ory/kratos-selfservice-ui-node
+          ref: v26.2.0
           path: node-ui
       - run: |
           cd node-ui

@@ -281,10 +281,18 @@ func sortMessages() []*text.Message {
 }
 
 func writeMessages(path string, sortedMessages []*text.Message) error {
+	// The docs action generates into an empty directory, so the target
+	// file (and its parent) may not exist yet.
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return err
+	}
 	//nolint:gosec
 	content, err := os.ReadFile(path) // #nosec
 	if err != nil {
-		return err
+		if !os.IsNotExist(err) {
+			return err
+		}
+		content = []byte("<!-- START MESSAGE TABLE -->\n<!-- END MESSAGE TABLE -->\n")
 	}
 
 	var w bytes.Buffer

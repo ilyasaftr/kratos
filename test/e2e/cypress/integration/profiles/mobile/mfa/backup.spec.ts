@@ -55,21 +55,16 @@ context("Mobile Profile", () => {
         cy.get('[data-testid="field/lookup_secret_confirm/true"]').should(
           "not.exist",
         )
-        cy.get('[data-testid="field/lookup_secret_regenerate/true"]').should(
+        // Codes are hashed at rest and shown once at generation: no reveal.
+        cy.get('[data-testid="field/lookup_secret_reveal/true"]').should(
           "not.exist",
         )
-        cy.get('[data-testid="field/lookup_secret_codes/true"]').should(
+        cy.get('[data-testid="field/lookup_secret_codes/text"]').should(
           "not.exist",
         )
-
-        cy.get('[data-testid="field/lookup_secret_reveal/true"]').click()
         cy.get('[data-testid="field/lookup_secret_regenerate/true"]').should(
           "exist",
         )
-        cy.get('[data-testid="field/lookup_secret_codes/text"]').then(($e) => {
-          const actualCodes = $e.text().trim().split(", ")
-          expect(actualCodes.join(", ")).to.eq(codes.join(", "))
-        })
 
         let newCodes
         cy.get('[data-testid="field/lookup_secret_regenerate/true"]').click()
@@ -90,11 +85,12 @@ context("Mobile Profile", () => {
         cy.get('[data-testid="field/lookup_secret_confirm/true"]').click()
         cy.expectSettingsSaved()
 
-        cy.get('[data-testid="field/lookup_secret_reveal/true"]').click()
-        cy.get('[data-testid="field/lookup_secret_codes/text"]').and(($e) => {
-          const actualCodes = $e.text().trim().split(", ")
-          expect(actualCodes.join(", ")).to.eq(newCodes.join(", "))
-        })
+        cy.get('[data-testid="field/lookup_secret_reveal/true"]').should(
+          "not.exist",
+        )
+        cy.get('[data-testid="field/lookup_secret_codes/text"]').should(
+          "not.exist",
+        )
 
         cy.visit(MOBILE_URL + "/Login?aal=aal2&refresh=true")
 

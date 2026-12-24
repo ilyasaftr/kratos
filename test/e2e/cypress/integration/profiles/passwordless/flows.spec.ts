@@ -285,7 +285,9 @@ context("Passwordless registration", () => {
         cy.get('[value="password"]').click()
         cy.getSession({
           expectAal: "aal1",
-          expectMethods: ["password", "webauthn", "webauthn", "password"],
+          // Refreshing with an already-present method does not append a
+          // duplicate AMR entry.
+          expectMethods: ["password", "webauthn", "webauthn"],
         })
 
         cy.logout()

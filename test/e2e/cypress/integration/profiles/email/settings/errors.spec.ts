@@ -78,7 +78,7 @@ context("Settings failures with email profile", () => {
             cy.get('button[value="profile"]').click()
 
             cy.reauthWithOtherAccount({
-              previousUrl: loc.toString(),
+              previousUrl: loc.href,
               expect: { email },
               type: { email: emailSecond, password: passwordSecond },
             })
@@ -181,7 +181,7 @@ context("Settings failures with email profile", () => {
             cy.get('button[value="password"]').click()
 
             cy.reauthWithOtherAccount({
-              previousUrl: loc.toString(),
+              previousUrl: loc.href,
               expect: { email },
               type: { email: emailSecond, password: passwordSecond },
             })
