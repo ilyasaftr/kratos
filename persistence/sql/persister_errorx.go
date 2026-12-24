@@ -15,7 +15,7 @@ import (
 	"github.com/ory/herodot"
 	"github.com/ory/jsonschema/v3"
 	"github.com/ory/kratos/selfservice/errorx"
-	"github.com/ory/pop/v6"
+	"github.com/ilyasaftr/pop/v6"
 	"github.com/ory/x/otelx"
 	"github.com/ory/x/sqlcon"
 )

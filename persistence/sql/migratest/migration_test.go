@@ -31,7 +31,7 @@ import (
 	"github.com/ory/kratos/selfservice/strategy/link"
 	"github.com/ory/kratos/session"
 	"github.com/ory/kratos/x"
-	"github.com/ory/pop/v6"
+	"github.com/ilyasaftr/pop/v6"
 	"github.com/ory/x/configx"
 	"github.com/ory/x/dbal"
 	"github.com/ory/x/fsx"

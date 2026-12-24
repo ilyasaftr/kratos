@@ -27,7 +27,7 @@ import (
 	"github.com/ory/kratos/x"
 	"github.com/ory/kratos/x/events"
 	"github.com/ory/kratos/x/redir"
-	"github.com/ory/pop/v6"
+	"github.com/ilyasaftr/pop/v6"
 	"github.com/ory/x/decoderx"
 	"github.com/ory/x/httprouterx"
 	"github.com/ory/x/otelx"

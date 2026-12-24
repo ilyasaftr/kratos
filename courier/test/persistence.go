@@ -19,7 +19,7 @@ import (
 
 	"github.com/ory/kratos/courier"
 	"github.com/ory/kratos/x"
-	"github.com/ory/pop/v6"
+	"github.com/ilyasaftr/pop/v6"
 	keysetpagination "github.com/ory/x/pagination/keysetpagination_v2"
 	"github.com/ory/x/sqlcon"
 )

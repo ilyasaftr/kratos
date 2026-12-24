@@ -25,7 +25,7 @@ import (
 	"github.com/ory/kratos/selfservice/strategy/code"
 	"github.com/ory/kratos/selfservice/strategy/link"
 	"github.com/ory/kratos/x"
-	"github.com/ory/pop/v6"
+	"github.com/ilyasaftr/pop/v6"
 )
 
 // TestOneTimeSecretSingleUseUnderReadCommitted is the regression test for

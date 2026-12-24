@@ -33,7 +33,7 @@ import (
 	"github.com/ory/kratos/pkg/testhelpers"
 	"github.com/ory/kratos/schema"
 	"github.com/ory/kratos/x"
-	"github.com/ory/pop/v6"
+	"github.com/ilyasaftr/pop/v6"
 	"github.com/ory/x/assertx"
 	"github.com/ory/x/crdbx"
 	"github.com/ory/x/pagination/keysetpagination"

@@ -7,7 +7,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/ory/pop/v6"
+	"github.com/ilyasaftr/pop/v6"
 
 	"github.com/ory/kratos/identity"
 
