@@ -75,39 +75,53 @@ context("OIDC Provider 2FA", () => {
       it("should be be asked to sign in with 2fa if set up", () => {
         let url = oauth2.getDefaultAuthorizeURL(client)
 
-        cy.get("body")
-          .then((body$) => {
-            // Credits https://github.com/suchipi, https://github.com/cypress-io/cypress/issues/944#issuecomment-444312914
-            const appWindow = body$[0].ownerDocument.defaultView
-            const appIframe = appWindow.parent.document.querySelector("iframe")
+        cy.visit(url).then(() => {
+          // kratos login ui
+          cy.get("[name=identifier]").type(email)
+          cy.get("[name=password]").type(password)
+          cy.get("[type=submit]").click()
 
-            return new Promise((resolve) => {
-              appIframe.onload = () => resolve(undefined)
-              appWindow.location.href = url
-            })
+          cy.get('input[name="totp_code"]').then(($e) => {
+            cy.wrap($e).type(
+              new TOTP({
+                secret,
+                algorithm: "SHA512",
+              }).generate(),
+            )
           })
-          .then(() => {
-            // kratos login ui
-            cy.get("[name=identifier]").type(email)
-            cy.get("[name=password]").type(password)
-            cy.get("[type=submit]").click()
+          cy.get('*[name="method"][value="totp"]').click()
 
-            cy.get('input[name="totp_code"]').then(($e) => {
-              cy.wrap($e).type(
-                new TOTP({
-                  secret,
-                  algorithm: "SHA512",
-                }).generate(),
-              )
-            })
-            cy.get('*[name="method"][value="totp"]').click()
+          // consent ui
+          cy.get("#openid").click()
+          cy.get("#offline").click()
+          cy.get("#accept").click()
 
-            // consent ui
+          let scope = ["offline", "openid"]
+          httpbin.checkToken(client, scope, (token: any) => {
+            expect(token).to.have.property("access_token")
+            expect(token).to.have.property("id_token")
+            expect(token).to.have.property("refresh_token")
+            expect(token).to.have.property("token_type")
+            expect(token).to.have.property("expires_in")
+            expect(token.scope).to.equal("offline openid")
+            let idToken = JSON.parse(
+              decodeURIComponent(
+                escape(window.atob(token.id_token.split(".")[1])),
+              ),
+            )
+            expect(idToken).to.have.property("amr")
+            expect(idToken.amr).to.deep.equal(["password", "totp"])
+          })
+
+          // We shouldn't need to authenticate again
+          url = oauth2.getDefaultAuthorizeURL(client)
+
+          cy.visit(url).then(() => {
+            // We get the consent screen instead of login
             cy.get("#openid").click()
             cy.get("#offline").click()
             cy.get("#accept").click()
 
-            let scope = ["offline", "openid"]
             httpbin.checkToken(client, scope, (token: any) => {
               expect(token).to.have.property("access_token")
               expect(token).to.have.property("id_token")
@@ -123,45 +137,8 @@ context("OIDC Provider 2FA", () => {
               expect(idToken).to.have.property("amr")
               expect(idToken.amr).to.deep.equal(["password", "totp"])
             })
-
-            // We shouldn't need to authenticate again
-            url = oauth2.getDefaultAuthorizeURL(client)
-
-            cy.get("body")
-              .then((body$) => {
-                // Credits https://github.com/suchipi, https://github.com/cypress-io/cypress/issues/944#issuecomment-444312914
-                const appWindow = body$[0].ownerDocument.defaultView
-                const appIframe =
-                  appWindow.parent.document.querySelector("iframe")
-
-                return new Promise((resolve) => {
-                  appIframe.onload = () => resolve(undefined)
-                  appWindow.location.href = url
-                })
-              })
-              .then(() => {
-                // We get the consent screen instead of login
-                cy.get("#openid").click()
-                cy.get("#offline").click()
-                cy.get("#accept").click()
-
-                httpbin.checkToken(client, scope, (token: any) => {
-                  expect(token).to.have.property("access_token")
-                  expect(token).to.have.property("id_token")
-                  expect(token).to.have.property("refresh_token")
-                  expect(token).to.have.property("token_type")
-                  expect(token).to.have.property("expires_in")
-                  expect(token.scope).to.equal("offline openid")
-                  let idToken = JSON.parse(
-                    decodeURIComponent(
-                      escape(window.atob(token.id_token.split(".")[1])),
-                    ),
-                  )
-                  expect(idToken).to.have.property("amr")
-                  expect(idToken.amr).to.deep.equal(["password", "totp"])
-                })
-              })
           })
+        })
       })
     })
   })
