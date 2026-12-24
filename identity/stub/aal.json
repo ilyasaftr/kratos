@@ -33,7 +33,7 @@
       {
         "type": "totp",
         "config": {
-          "totp_url": "totp://"
+          "totp_url": "otpauth://totp/test?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&algorithm=SHA512"
         }
       }
     ]

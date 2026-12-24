@@ -5,7 +5,7 @@ package nosurfx
 
 import (
 	"context"
-	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/base64"
 	"fmt"
 	"net/http"
@@ -182,7 +182,7 @@ func CSRFCookieName(ctx context.Context, reg interface {
 	config.Provider
 },
 ) string {
-	return "csrf_token_" + fmt.Sprintf("%x", sha256.Sum256([]byte(reg.Config().SelfPublicURL(ctx).String())))
+	return "csrf_token_" + fmt.Sprintf("%x", sha512.Sum512([]byte(reg.Config().SelfPublicURL(ctx).String())))
 }
 
 func NosurfBaseCookieHandler(reg interface {

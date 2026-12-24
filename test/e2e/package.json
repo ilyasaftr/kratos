@@ -24,7 +24,7 @@
     "@types/node": "24.10.0",
     "@types/yamljs": "0.2.34",
     "chrome-remote-interface": "0.33.3",
-    "cypress": "14.4.0",
+    "cypress": "15.21.2",
     "dayjs": "1.11.19",
     "dotenv": "17.2.3",
     "got": "14.6.3",
@@ -33,6 +33,7 @@
     "phone-number-generator-js": "1.2.16",
     "process": "0.11.10",
     "typescript": "5.9.3",
+    "uuid": "14.0.0",
     "wait-on": "9.0.3",
     "yamljs": "0.3.0"
   },

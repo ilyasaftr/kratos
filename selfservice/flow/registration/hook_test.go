@@ -299,7 +299,7 @@ func TestRegistrationExecutor(t *testing.T) {
 				existing.SetCredentials(identity.CredentialsTypePassword, identity.Credentials{
 					Type:        identity.CredentialsTypePassword,
 					Identifiers: []string{"duplicate@ory.sh"},
-					Config:      []byte(`{"hashed_password":"$argon2id$v=19$m=65536,t=1,p=1$abc$def"}`),
+					Config:      []byte(`{"hashed_password":"$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$FWhvU3QKcLm6ijttVlNZ31UoOxv/YMWBtDb5uFEwojbkqthQflggqAFpsjkULXK3HZ23dLZX+XT3Fdgjjy6jjw=="}`),
 				})
 				require.NoError(t, reg.IdentityManager().Create(context.Background(), existing))
 
@@ -310,7 +310,7 @@ func TestRegistrationExecutor(t *testing.T) {
 				duplicate.SetCredentials(identity.CredentialsTypePassword, identity.Credentials{
 					Type:        identity.CredentialsTypePassword,
 					Identifiers: []string{"duplicate@ory.sh"},
-					Config:      []byte(`{"hashed_password":"$argon2id$v=19$m=65536,t=1,p=1$abc$def"}`),
+					Config:      []byte(`{"hashed_password":"$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$FWhvU3QKcLm6ijttVlNZ31UoOxv/YMWBtDb5uFEwojbkqthQflggqAFpsjkULXK3HZ23dLZX+XT3Fdgjjy6jjw=="}`),
 				})
 
 				regFlow, err := registration.NewFlow(reg, nethttptest.NewRequest("GET", returnToServer.URL, nil), flow.TypeBrowser)
@@ -364,7 +364,7 @@ func TestPostRegistrationHookAccountLinkingOnly(t *testing.T) {
 		i.Traits = identity.Traits(`{"email":"` + email + `"}`)
 		i.SetCredentials(identity.CredentialsTypePassword, identity.Credentials{
 			Identifiers: []string{email},
-			Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$2a$08$fakefakefakefakefakefa"}`),
+			Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$FWhvU3QKcLm6ijttVlNZ31UoOxv/YMWBtDb5uFEwojbkqthQflggqAFpsjkULXK3HZ23dLZX+XT3Fdgjjy6jjw=="}`),
 		})
 		return i
 	}

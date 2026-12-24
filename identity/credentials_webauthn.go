@@ -17,6 +17,7 @@ import (
 
 	"github.com/go-webauthn/webauthn/webauthn"
 
+	"github.com/ory/kratos/driver/config"
 	"github.com/ory/kratos/x/webauthnx/aaguid"
 )
 
@@ -152,7 +153,7 @@ func CredentialFromWebAuthn(credential *webauthn.Credential, isPasswordless bool
 	if id != nil {
 		cred.DisplayName = id.Name
 	} else if len(credential.Authenticator.AAGUID) > 0 {
-		// Unknown authenticator (for example a new ML-DSA provider absent
+		// Unknown authenticator (for example a new ML-DSA-87 provider absent
 		// from the bundled AAGUID table): show a generic name, not blank.
 		cred.DisplayName = "Passkey"
 	}
@@ -167,17 +168,68 @@ func coseKeyAlgorithm(publicKey []byte) int64 {
 	if err := cbor.Unmarshal(publicKey, &key); err != nil {
 		return 0
 	}
-	if alg, ok := key[3].(int64); ok {
-		return alg
-	}
-	if alg, ok := key[3].(uint64); ok {
-		return int64(alg) // #nosec G115 -- COSE algorithm identifiers fit int64
+	return coseInt(key[3])
+}
+
+// coseInt normalizes a CBOR integer member to int64.
+func coseInt(v any) int64 {
+	switch n := v.(type) {
+	case int64:
+		return n
+	case int:
+		return int64(n)
+	case uint64:
+		return int64(n) // #nosec G115 -- COSE identifiers fit int64
+	case float64:
+		return int64(n)
 	}
 	return 0
 }
 
+// EffectiveAlgorithm returns the credential's COSE algorithm: the value
+// recorded at registration, or the alg member of the stored COSE public
+// key, or the algorithm implied by the key type/curve for classical keys
+// registered before the algorithm was recorded. It returns 0 when the
+// algorithm cannot be determined, which callers must treat as not allowed.
+func (c *CredentialWebAuthn) EffectiveAlgorithm() int64 {
+	if c.Algorithm != 0 {
+		return c.Algorithm
+	}
+	if alg := coseKeyAlgorithm(c.PublicKey); alg != 0 {
+		return alg
+	}
+	var key map[int64]any
+	if err := cbor.Unmarshal(c.PublicKey, &key); err != nil {
+		return 0
+	}
+	switch coseInt(key[1]) { // COSE_Key kty
+	case 2: // EC2: crv (label -1) 1 = P-256, 2 = P-384
+		switch coseInt(key[-1]) {
+		case 1:
+			return -7 // ES256
+		case 2:
+			return -35 // ES384
+		}
+	case 3: // RSA
+		return -257 // RS256
+	}
+	return 0
+}
+
+// IsAllowedAlgorithm reports whether this stored credential may
+// authenticate under the CNSA-2.0-aligned standard: ML-DSA-87 (-50) or the
+// global-standard fallbacks ES256 (-7) / RS256 (-257). Middle-tier
+// credentials (ML-DSA-44/65, ES384, EdDSA, unknown) are rejected at login;
+// their owners re-register (dev phase, no compatibility window).
+func (c *CredentialWebAuthn) IsAllowedAlgorithm() bool {
+	return config.IsAllowedCredentialAlgorithm(c.EffectiveAlgorithm())
+}
+
 func (c CredentialsWebAuthn) ToWebAuthn() (result []webauthn.Credential) {
 	for k := range c {
+		if !c[k].IsAllowedAlgorithm() {
+			continue
+		}
 		result = append(result, *c[k].ToWebAuthn())
 	}
 	return result
@@ -194,7 +246,7 @@ func (c CredentialsWebAuthn) PasswordlessOnly(authenticatorResponseFlags *protoc
 			}
 		}
 
-		if cc.IsPasswordless {
+		if cc.IsPasswordless && c[k].IsAllowedAlgorithm() {
 			result = append(result, *c[k].ToWebAuthn())
 		}
 	}
@@ -217,8 +269,9 @@ func (c CredentialsWebAuthn) ToWebAuthnFiltered(aal AuthenticatorAssuranceLevel,
 			}
 		}
 
-		if (aal == AuthenticatorAssuranceLevel1 && cc.IsPasswordless) ||
-			(aal == AuthenticatorAssuranceLevel2 && !cc.IsPasswordless) {
+		if c[k].IsAllowedAlgorithm() &&
+			((aal == AuthenticatorAssuranceLevel1 && cc.IsPasswordless) ||
+				(aal == AuthenticatorAssuranceLevel2 && !cc.IsPasswordless)) {
 			result = append(result, *c[k].ToWebAuthn())
 		}
 	}
@@ -355,7 +408,7 @@ type CredentialWebAuthn struct {
 	Authenticator   *AuthenticatorWebAuthn `json:"authenticator,omitempty"`
 	DisplayName     string                 `json:"display_name"`
 	// Algorithm is the COSE algorithm identifier of the credential public
-	// key (for example -48 for ML-DSA-44, -7 for ES256), recorded at
+	// key (for example -50 for ML-DSA-87, -7 for ES256), recorded at
 	// registration for algorithm inventory and retirement tracking.
 	Algorithm      int64                             `json:"algorithm,omitempty"`
 	AddedAt        time.Time                         `json:"added_at"`

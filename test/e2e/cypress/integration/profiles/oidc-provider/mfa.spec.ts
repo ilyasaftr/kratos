@@ -58,6 +58,7 @@ context("OIDC Provider 2FA", () => {
           cy.wrap($e).type(
             new TOTP({
               secret,
+              algorithm: "SHA512",
             }).generate(),
           )
         })
@@ -74,16 +75,9 @@ context("OIDC Provider 2FA", () => {
       it("should be be asked to sign in with 2fa if set up", () => {
         let url = oauth2.getDefaultAuthorizeURL(client)
 
-        cy.get("body")
-          .then((body$) => {
-            // Credits https://github.com/suchipi, https://github.com/cypress-io/cypress/issues/944#issuecomment-444312914
-            const appWindow = body$[0].ownerDocument.defaultView
-            const appIframe = appWindow.parent.document.querySelector("iframe")
-
-            return new Promise((resolve) => {
-              appIframe.onload = () => resolve(undefined)
-              appWindow.location.href = url
-            })
+        cy.window()
+          .then((win) => {
+            win.location.href = url
           })
           .then(() => {
             // kratos login ui
@@ -95,6 +89,7 @@ context("OIDC Provider 2FA", () => {
               cy.wrap($e).type(
                 new TOTP({
                   secret,
+                  algorithm: "SHA512",
                 }).generate(),
               )
             })
@@ -125,17 +120,9 @@ context("OIDC Provider 2FA", () => {
             // We shouldn't need to authenticate again
             url = oauth2.getDefaultAuthorizeURL(client)
 
-            cy.get("body")
-              .then((body$) => {
-                // Credits https://github.com/suchipi, https://github.com/cypress-io/cypress/issues/944#issuecomment-444312914
-                const appWindow = body$[0].ownerDocument.defaultView
-                const appIframe =
-                  appWindow.parent.document.querySelector("iframe")
-
-                return new Promise((resolve) => {
-                  appIframe.onload = () => resolve(undefined)
-                  appWindow.location.href = url
-                })
+            cy.window()
+              .then((win) => {
+                win.location.href = url
               })
               .then(() => {
                 // We get the consent screen instead of login

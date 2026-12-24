@@ -61,9 +61,7 @@ secrets:
     - PLEASE-CHANGE-ME-I-AM-VERY-INSECURE
 
 hashers:
-  algorithm: bcrypt
-  bcrypt:
-    cost: 8
+  algorithm: pbkdf2
 
 identity:
   default_schema_id: preset://email

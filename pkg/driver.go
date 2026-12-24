@@ -34,20 +34,17 @@ func NewConfigurationWithDefaults(t testing.TB, opts ...configx.OptionModifier) 
 
 	configOpts := append([]configx.OptionModifier{
 		configx.WithValues(map[string]interface{}{
-			"log.level":                                  "error",
-			config.ViperKeyDSN:                           dbal.NewSQLiteTestDatabase(t),
-			config.ViperKeyHasherArgon2ConfigMemory:      16384,
-			config.ViperKeyHasherArgon2ConfigIterations:  1,
-			config.ViperKeyHasherArgon2ConfigParallelism: 1,
-			config.ViperKeyHasherArgon2ConfigSaltLength:  16,
+			"log.level":        "error",
+			config.ViperKeyDSN: dbal.NewSQLiteTestDatabase(t),
+			config.ViperKeyHasherPbkdf2ConfigIterations: 1000,
+			config.ViperKeyHasherPbkdf2ConfigSaltLength: 16,
+			config.ViperKeyHasherPbkdf2ConfigKeyLength:  32,
 			// The invalid-credentials login/webauthn paths sleep for
 			// RandomDelay(expected_duration, expected_deviation) to mask timing
-			// attacks. In tests this adds 0–1s per negative path; shrink it to
+			// attacks. In tests this adds 0-1s per negative path; shrink it to
 			// keep the timing-defense code exercised without the wall-clock cost.
-			config.ViperKeyHasherArgon2ConfigExpectedDuration:  "1ns",
-			config.ViperKeyHasherArgon2ConfigExpectedDeviation: "1ns",
-			config.ViperKeyHasherBcryptCost:                    4,
-			config.ViperKeyHasherArgon2ConfigKeyLength:         16,
+			config.ViperKeyHasherPbkdf2ConfigExpectedDuration:  "1ns",
+			config.ViperKeyHasherPbkdf2ConfigExpectedDeviation: "1ns",
 			config.ViperKeyCourierSMTPURL:                      "smtp://foo:bar@baz.com/",
 			config.ViperKeySelfServiceBrowserDefaultReturnTo:   ts.URL,
 			config.ViperKeySecretsCipher:                       []string{"secret-thirty-two-character-long"},
@@ -89,7 +86,7 @@ func NewRegistryDefaultWithDSN(t testing.TB, dsn string, opts ...configx.OptionM
 		config.ViperKeySecretsCipher:   []string{randx.MustString(32, randx.AlphaNum)},
 		config.ViperKeySecretsCookie:   []string{randx.MustString(32, randx.AlphaNum)},
 		config.ViperKeySecretsDefault:  []string{randx.MustString(32, randx.AlphaNum)},
-		config.ViperKeyCipherAlgorithm: "xchacha20-poly1305",
+		config.ViperKeyCipherAlgorithm: "aes",
 	})}, opts...)...)
 	reg, err := driver.NewRegistryFromDSN(t.Context(), c, logrusx.New("", "", logrusx.ForceLevel(logrus.ErrorLevel)))
 	require.NoError(t, err)

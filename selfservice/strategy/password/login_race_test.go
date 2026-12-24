@@ -16,7 +16,7 @@ import (
 
 // TestLoginConfigMutationIsolation guards against Race B: a config-mutating
 // subtest must not share its *configx.Provider with requests that read config
-// concurrently. The reader path (Bcrypt.Generate -> Config().HasherBcrypt ->
+// concurrently. The reader path (Pbkdf2.Generate -> Config().HasherPbkdf2 ->
 // IsInsecureDevMode -> Provider.Bool) and the writer path (Config.MustSet ->
 // Provider.Set -> replaceKoanf, swapping p.Koanf) operate on the same
 // *configx.Provider when a registry is shared, which the race detector flags.
@@ -31,7 +31,7 @@ func TestLoginConfigMutationIsolation(t *testing.T) {
 	// Reader owns its registry, mirroring an in-flight request that hashes a
 	// password and reads IsInsecureDevMode on every call.
 	_, readerReg := pkg.NewFastRegistryWithMocks(t)
-	hasher := hash.NewHasherBcrypt(readerReg)
+	hasher := hash.NewHasherPbkdf2(readerReg)
 
 	// Writer owns a separate registry+config, mirroring a config-mutating
 	// subtest that calls MustSet (and its cleanup), as required by

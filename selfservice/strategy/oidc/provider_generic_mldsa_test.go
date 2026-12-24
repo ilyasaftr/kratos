@@ -23,19 +23,25 @@ import (
 )
 
 // mlDSAIssuer is a minimal generic OIDC provider that signs ID
-// tokens with ML-DSA-44 and publishes a mixed JWKS (an unknown key
+// tokens with ML-DSA-87 and publishes a mixed JWKS (an unknown key
 // type next to the AKP key), like a provider mid-rotation.
 type mlDSAIssuer struct {
 	server     *httptest.Server
 	privateKey *mldsa.PrivateKey
 	advertised []string
+	alg        string
+	joseAlg    jose.SignatureAlgorithm
 }
 
 func newMLDSAIssuer(t *testing.T) *mlDSAIssuer {
+	return newMLDSAIssuerWith(t, mldsa.MLDSA87(), "ML-DSA-87", jose.MLDSA87)
+}
+
+func newMLDSAIssuerWith(t *testing.T, params mldsa.Parameters, alg string, joseAlg jose.SignatureAlgorithm) *mlDSAIssuer {
 	t.Helper()
-	priv, err := mldsa.GenerateKey(mldsa.MLDSA44())
+	priv, err := mldsa.GenerateKey(params)
 	require.NoError(t, err)
-	issuer := &mlDSAIssuer{privateKey: priv, advertised: []string{"ML-DSA-44"}}
+	issuer := &mlDSAIssuer{privateKey: priv, advertised: []string{alg}, alg: alg, joseAlg: joseAlg}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
@@ -50,7 +56,7 @@ func newMLDSAIssuer(t *testing.T) *mlDSAIssuer {
 	})
 	mux.HandleFunc("/jwks.json", func(w http.ResponseWriter, r *http.Request) {
 		set := jose.JSONWebKeySet{Keys: []jose.JSONWebKey{
-			{Key: priv.PublicKey(), KeyID: "mldsa44-1", Algorithm: "ML-DSA-44", Use: "sig"},
+			{Key: priv.PublicKey(), KeyID: "mldsa-1", Algorithm: issuer.alg, Use: "sig"},
 		}}
 		raw, err := json.Marshal(set)
 		require.NoError(t, err)
@@ -59,7 +65,7 @@ func newMLDSAIssuer(t *testing.T) *mlDSAIssuer {
 		// An unfamiliar key type in the same set must be skipped,
 		// not fail verification of the keys that are understood.
 		decoded["keys"] = append([]any{
-			map[string]any{"kty": "UNKNOWN-FUTURE", "kid": "future-1", "alg": "ML-DSA-44", "use": "sig"},
+			map[string]any{"kty": "UNKNOWN-FUTURE", "kid": "future-1", "alg": issuer.alg, "use": "sig"},
 		}, decoded["keys"].([]any)...)
 		_ = json.NewEncoder(w).Encode(decoded)
 	})
@@ -88,8 +94,8 @@ func (i *mlDSAIssuer) sign(t *testing.T, claims map[string]any) string {
 	payload, err := json.Marshal(claims)
 	require.NoError(t, err)
 	signer, err := jose.NewSigner(
-		jose.SigningKey{Algorithm: jose.MLDSA44, Key: i.privateKey},
-		(&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", "mldsa44-1"),
+		jose.SigningKey{Algorithm: i.joseAlg, Key: i.privateKey},
+		(&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", "mldsa-1"),
 	)
 	require.NoError(t, err)
 	signed, err := signer.Sign(payload)
@@ -116,7 +122,7 @@ func TestProviderGenericOIDC_MLDSAIDToken(t *testing.T) {
 		return p.(oidc.OAuth2Provider).Claims(t.Context(), exchange, nil)
 	}
 
-	t.Run("case=accepts ML-DSA-44 ID token from advertised provider", func(t *testing.T) {
+	t.Run("case=accepts ML-DSA-87 ID token from advertised provider", func(t *testing.T) {
 		issuer := newMLDSAIssuer(t)
 		claims, err := claimsFor(t, issuer, issuer.sign(t, map[string]any{
 			"email": "user@example.org", "email_verified": true, "nonce": "nonce-1",
@@ -128,12 +134,29 @@ func TestProviderGenericOIDC_MLDSAIDToken(t *testing.T) {
 		assert.Equal(t, issuer.server.URL, claims.Issuer)
 	})
 
-	t.Run("case=rejects ML-DSA-44 when provider does not advertise it", func(t *testing.T) {
+	t.Run("case=rejects ML-DSA-87 when provider does not advertise it", func(t *testing.T) {
 		issuer := newMLDSAIssuer(t)
 		issuer.advertised = []string{"RS256"}
 		_, err := claimsFor(t, issuer, issuer.sign(t, map[string]any{}))
 		require.Error(t, err)
 	})
+
+	// Middle-tier ML-DSA-44/65 acceptance is removed: even a provider
+	// advertising and signing with them is rejected. (Rejection fixtures.)
+	for _, tc := range []struct {
+		params  mldsa.Parameters
+		alg     string
+		joseAlg jose.SignatureAlgorithm
+	}{
+		{mldsa.MLDSA44(), "ML-DSA-44", jose.MLDSA44},
+		{mldsa.MLDSA65(), "ML-DSA-65", jose.MLDSA65},
+	} {
+		t.Run("case=rejects middle-tier "+tc.alg+" ID token", func(t *testing.T) {
+			issuer := newMLDSAIssuerWith(t, tc.params, tc.alg, tc.joseAlg)
+			_, err := claimsFor(t, issuer, issuer.sign(t, map[string]any{}))
+			require.Error(t, err)
+		})
+	}
 
 	t.Run("case=rejects wrong audience", func(t *testing.T) {
 		issuer := newMLDSAIssuer(t)

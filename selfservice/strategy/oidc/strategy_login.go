@@ -7,7 +7,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/subtle"
 	"encoding/json"
 	"net/http"
@@ -176,20 +176,20 @@ func (s *Strategy) handleConflictingIdentity(ctx context.Context, loginFlow *log
 	return verdict, existingIdentity, creds, nil
 }
 
-func verifiableAddressHash(i *identity.Identity) [sha256.Size]byte {
-	h := sha256.New()
+func verifiableAddressHash(i *identity.Identity) [sha512.Size]byte {
+	h := sha512.New()
 	for _, a := range i.VerifiableAddresses {
-		h.Write([]byte(a.Signature())) // sha256 Write never returns an error
+		h.Write([]byte(a.Signature())) // sha512 Write never returns an error
 	}
-	return [sha256.Size]byte(h.Sum(nil))
+	return [sha512.Size]byte(h.Sum(nil))
 }
 
-func recoveryAddressHash(i *identity.Identity) [sha256.Size]byte {
-	h := sha256.New()
+func recoveryAddressHash(i *identity.Identity) [sha512.Size]byte {
+	h := sha512.New()
 	for _, a := range i.RecoveryAddresses {
-		h.Write([]byte(a.Signature())) // sha256 Write never returns an error
+		h.Write([]byte(a.Signature())) // sha512 Write never returns an error
 	}
-	return [sha256.Size]byte(h.Sum(nil))
+	return [sha512.Size]byte(h.Sum(nil))
 }
 
 // jsonEqual reports whether two JSON values are deeply equal, ignoring key

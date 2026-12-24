@@ -72,7 +72,7 @@ func TestSessionWhoAmI(t *testing.T) {
 			identity.CredentialsTypePassword: {
 				Type:        identity.CredentialsTypePassword,
 				Identifiers: []string{x.NewUUID().String()},
-				Config:      []byte(`{"hashed_password":"$argon2id$v=19$m=32,t=2,p=4$cm94YnRVOW5jZzFzcVE4bQ$MNzk5BtR2vUhrp6qQEjRNw"}`),
+				Config:      []byte(`{"hashed_password":"$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$7hRed4bGU0WkahvmPXpc0emcW3B5qmVf46+JoZ0+6f1Mw8cay3uG/G3ms/Rrnu7gCG6bszo0M8Qp7AUC5SI73g=="}`),
 			},
 		},
 		Traits:         identity.Traits(`{"email": "` + email + `","baz":"bar","foo":true,"bar":2.5}`),
@@ -236,9 +236,9 @@ func TestSessionWhoAmI(t *testing.T) {
 	})
 
 	t.Run("tokenize", func(t *testing.T) {
-		conf.MustSet(t.Context(), config.ViperKeySessionTokenizerTemplates+".es256", &config.SessionTokenizeFormat{
+		conf.MustSet(t.Context(), config.ViperKeySessionTokenizerTemplates+".mldsa87", &config.SessionTokenizeFormat{
 			TTL:     time.Minute,
-			JWKSURL: "file://stub/jwk.es256.json",
+			JWKSURL: "file://stub/jwk.mldsa87.json",
 		})
 		conf.MustSet(ctx, config.ViperKeySessionWhoAmICaching, true)
 
@@ -248,7 +248,7 @@ func TestSessionWhoAmI(t *testing.T) {
 		client := testhelpers.NewClientWithCookies(t)
 		testhelpers.MockHydrateCookieClient(t, client, ts.URL+"/set/"+"tokenize")
 
-		res, err := client.Get(ts.URL + RouteWhoami + "?tokenize_as=es256")
+		res, err := client.Get(ts.URL + RouteWhoami + "?tokenize_as=mldsa87")
 		require.NoError(t, err)
 		body := x.MustReadAll(res.Body)
 		assert.EqualValues(t, http.StatusOK, res.StatusCode, string(body))

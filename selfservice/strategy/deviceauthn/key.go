@@ -3,6 +3,14 @@
 
 package deviceauthn
 
+// CNSA-2.0-aligned profile exception 13 (Ilyasa decision 2026-12-24):
+// DeviceAuthn is disabled and not configured in Klawu; this package is
+// credential types/plumbing only. Device-side crypto is classical by
+// hardware (ECDSA+SHA-256, HPKE X25519/HKDF-SHA256/AES-128-GCM, Apple
+// App Attest / Android KeyMint) and cannot align. If ever enabled,
+// sessions are AAL1 with step-up (TOTP-SHA512 or ML-DSA-87 passkey)
+// for sensitive actions; recovery cannot bypass step-up.
+
 import (
 	"time"
 )

@@ -6,7 +6,7 @@ package identity
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
 	"time"
@@ -46,7 +46,7 @@ type PendingTraitsChange struct {
 	// NewAddressVia is the delivery channel for the new address ("email" or "sms").
 	NewAddressVia string `json:"new_address_via" db:"new_address_via"`
 
-	// OriginalTraitsHash is the SHA-256 hash of the identity's traits at the time
+	// OriginalTraitsHash is the SHA-512 hash of the identity's traits at the time
 	// the pending change was created. Used to detect concurrent modifications.
 	OriginalTraitsHash string `json:"original_traits_hash" db:"original_traits_hash"`
 
@@ -93,16 +93,16 @@ func (p *PendingTraitsChange) DeliveryVia() string {
 	return p.NewAddressVia
 }
 
-// HashTraits returns a hex-encoded SHA-256 hash of the JSON-compacted traits.
+// HashTraits returns a hex-encoded SHA-512 hash of the JSON-compacted traits.
 // Used to detect concurrent identity modifications between pending change
 // creation and application.
 func HashTraits(traits json.RawMessage) string {
 	var buf bytes.Buffer
 	if err := json.Compact(&buf, traits); err != nil {
-		h := sha256.Sum256(traits)
+		h := sha512.Sum512(traits)
 		return hex.EncodeToString(h[:])
 	}
-	h := sha256.Sum256(buf.Bytes())
+	h := sha512.Sum512(buf.Bytes())
 	return hex.EncodeToString(h[:])
 }
 

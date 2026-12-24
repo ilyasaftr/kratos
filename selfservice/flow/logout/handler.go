@@ -4,6 +4,7 @@
 package logout
 
 import (
+	"crypto/subtle"
 	"net/http"
 	"net/url"
 
@@ -163,14 +164,17 @@ func (h *Handler) createBrowserLogoutFlow(w http.ResponseWriter, r *http.Request
 		}
 	}
 
-	params := url.Values{"token": {sess.LogoutToken}}
+	// Only the logout token's SHA-512 hash is stored; re-derive the
+	// plaintext from the server secret.
+	logoutToken := session.DeriveLogoutToken(h.d.Config().SecretsSession(r.Context())[0], sess.ID)
+	params := url.Values{"token": {logoutToken}}
 
 	if returnTo != nil {
 		params.Set("return_to", returnTo.String())
 	}
 
 	h.d.Writer().Write(w, r, &logoutFlow{
-		LogoutToken: sess.LogoutToken,
+		LogoutToken: logoutToken,
 		LogoutURL:   urlx.CopyWithQuery(urlx.AppendPaths(h.d.Config().SelfPublicURL(r.Context()), RouteSubmitFlow), params).String(),
 	})
 }
@@ -330,7 +334,7 @@ func (h *Handler) updateLogoutFlow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if sess.LogoutToken != expected {
+	if subtle.ConstantTimeCompare([]byte(session.HashToken(expected)), []byte(sess.LogoutTokenHash)) != 1 {
 		h.d.SelfServiceErrorManager().Forward(r.Context(), w, r, errors.WithStack(herodot.ErrForbidden().WithReason("Unable to log out because the logout token in the URL query does not match the session cookie.")))
 		return
 	}

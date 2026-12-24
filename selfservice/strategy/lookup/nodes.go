@@ -8,11 +8,6 @@ import (
 	"github.com/ory/kratos/ui/node"
 )
 
-func NewRevealLookupNode() *node.Node {
-	return node.NewInputField(node.LookupReveal, "true", node.LookupGroup, node.InputAttributeTypeSubmit).
-		WithMetaLabel(text.NewInfoSelfServiceSettingsRevealLookup())
-}
-
 func NewRegenerateLookupNode() *node.Node {
 	return node.NewInputField(
 		node.LookupRegenerate, "true", node.LookupGroup, node.InputAttributeTypeSubmit).

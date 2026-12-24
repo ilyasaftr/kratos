@@ -111,17 +111,14 @@ context("2FA lookup secrets", () => {
         cy.get('button[name="lookup_secret_confirm"]').click()
         cy.expectSettingsSaved()
 
-        cy.get('button[name="lookup_secret_reveal"]').should("exist")
+        // Codes are hashed at rest and shown once at generation: there is
+        // no reveal flow anymore.
+        cy.get('button[name="lookup_secret_reveal"]').should("not.exist")
         cy.get('[data-testid="text-lookup_secret_codes-content"] code').should(
           "not.exist",
         )
         cy.get('button[name="lookup_secret_confirm"]').should("not.exist")
-        cy.get('button[name="lookup_secret_regenerate"]').should("not.exist")
-
-        cy.get('button[name="lookup_secret_reveal"]').click()
-        cy.getLookupSecrets().should((c) => {
-          codes = c
-        })
+        cy.get('button[name="lookup_secret_regenerate"]').should("exist")
 
         cy.getSession({
           expectAal: "aal2",
@@ -195,14 +192,13 @@ context("2FA lookup secrets", () => {
           expect(session.authenticated_at).to.not.equal(authenticatedAt)
         })
 
-        // Going back to the settings UI we should see that the codes have been "used"
+        // Going back to the settings UI, codes are not shown again
+        // (hashed at rest, shown once at generation).
         cy.visit(settings)
-        cy.get('button[name="lookup_secret_reveal"]').click()
-        cy.getLookupSecrets().should((c) => {
-          expect(c.slice(2)).to.eql(codes.slice(2))
-          expect(c[0]).to.match(/(Secret was used at )|(Used)/g)
-          expect(c[1]).to.match(/(Secret was used at )|(Used)/g)
-        })
+        cy.get('button[name="lookup_secret_reveal"]').should("not.exist")
+        cy.get('[data-testid="text-lookup_secret_codes-content"] code').should(
+          "not.exist",
+        )
 
         // Regenerating the codes means the old one become invalid
         cy.get("*[name=lookup_secret_regenerate]").click()
@@ -212,12 +208,13 @@ context("2FA lookup secrets", () => {
           regenCodes = c
         })
 
-        // Confirm it
+        // Confirm it; codes are not shown again after confirmation.
         cy.get("*[name=lookup_secret_confirm]").click()
-        cy.get('*[name="lookup_secret_reveal"]').click()
-        cy.getLookupSecrets().should((c) => {
-          expect(c).to.eql(regenCodes)
-        })
+        cy.expectSettingsSaved()
+        cy.get('*[name="lookup_secret_reveal"]').should("not.exist")
+        cy.get('[data-testid="text-lookup_secret_codes-content"] code').should(
+          "not.exist",
+        )
 
         // Log in and see if we can use the old / new keys
         cy.visit(login + "?aal=aal2&refresh=true")
@@ -237,16 +234,15 @@ context("2FA lookup secrets", () => {
         cy.get('*[name="method"][value="lookup_secret"]').click()
         cy.location("pathname").should("not.contain", "login")
 
-        // Going back to the settings UI we should see that the codes have been "used"
+        // Going back to the settings UI, codes are not shown again.
         cy.visit(settings)
-        cy.get('button[name="lookup_secret_reveal"]').click()
-        cy.getLookupSecrets().should((c) => {
-          expect(c.slice(1)).to.eql(regenCodes.slice(1))
-          expect(c[0]).to.match(/(Secret was used at )|(Used)/g)
-        })
+        cy.get('button[name="lookup_secret_reveal"]').should("not.exist")
+        cy.get('[data-testid="text-lookup_secret_codes-content"] code').should(
+          "not.exist",
+        )
       })
 
-      it("should end up at login screen if trying to reveal without privileged session", () => {
+      it("should end up at login screen if trying to regenerate without privileged session", () => {
         cy.shortPrivilegedSessionTime()
         cy.visit(settings)
         cy.get('button[name="lookup_secret_regenerate"]').click()
@@ -258,6 +254,7 @@ context("2FA lookup secrets", () => {
         let codes
         cy.getLookupSecrets().should((c) => {
           codes = c
+          expect(c).to.not.be.empty
         })
 
         cy.shortPrivilegedSessionTime()
@@ -271,20 +268,14 @@ context("2FA lookup secrets", () => {
         }
         cy.expectSettingsSaved()
 
-        if (app !== "react") {
-          cy.shortPrivilegedSessionTime()
-          cy.get('button[name="lookup_secret_reveal"]').click()
-          cy.reauth({
-            expect: { email },
-            type: { email: email, password: password },
-          })
-          cy.getLookupSecrets().should((c) => {
-            expect(c).to.not.be.empty
-          })
-          cy.getSession({
-            expectAal: "aal2",
-          })
-        }
+        // Shown once at generation: no reveal, codes gone after confirm.
+        cy.get('button[name="lookup_secret_reveal"]').should("not.exist")
+        cy.get('[data-testid="text-lookup_secret_codes-content"] code').should(
+          "not.exist",
+        )
+        cy.getSession({
+          expectAal: app === "express" ? "aal2" : "aal1",
+        })
       })
 
       // playwright:migrated

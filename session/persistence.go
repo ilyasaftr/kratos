@@ -76,6 +76,11 @@ type Persister interface {
 	// network. The returned IDs are uuid.Nil in the error case.
 	RevokeSessionByToken(ctx context.Context, token string) (RevokedSession, error)
 
+	// RotateSessionToken replaces the session's token with a fresh one and
+	// returns the new plaintext token. Used by token exchange, where the
+	// plaintext cannot be recovered from the stored hash.
+	RotateSessionToken(ctx context.Context, sessionID uuid.UUID) (string, error)
+
 	// RevokeSessionById marks a session inactive with the specified uuid
 	RevokeSessionById(ctx context.Context, sID uuid.UUID) error
 

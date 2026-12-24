@@ -13,6 +13,8 @@ COPY go.sum go.sum
 COPY pkg/client-go/go.* pkg/client-go/
 
 ENV CGO_ENABLED=1
+# CNSA-2.0-aligned: pin the FIPS 140-3 validated Go cryptographic module.
+ENV GOFIPS140=v1.26.0
 ENV CGO_CPPFLAGS=-DSQLITE_DEFAULT_FILE_PERMISSIONS=0600
 
 RUN go mod download

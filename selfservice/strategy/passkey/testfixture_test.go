@@ -398,7 +398,7 @@ func (fix *fixture) createIdentityAndReturnIdentifier(t *testing.T, conf []byte)
 	passkeyIdentifiers := []string{"bar-handle-" + identifier, "foo-handle-" + identifier}
 	if conf == nil {
 		conf = []byte(fmt.Sprintf(
-			`{"credentials":[{"id":"Zm9vZm9v","display_name":"foo","user_handle":%q},{"id":"YmFyYmFy","display_name":"bar","user_handle":%q}]}`,
+			`{"credentials":[{"id":"Zm9vZm9v","algorithm":-7,"display_name":"foo","user_handle":%q},{"id":"YmFyYmFy","algorithm":-7,"display_name":"bar","user_handle":%q}]}`,
 			base64.StdEncoding.EncodeToString([]byte(passkeyIdentifiers[1])),
 			base64.StdEncoding.EncodeToString([]byte(passkeyIdentifiers[0])),
 		))

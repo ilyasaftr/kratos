@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/fips140"
+	"crypto/hkdf"
 	"crypto/sha512"
 	"encoding/json"
 	"fmt"
@@ -15,7 +16,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -24,7 +24,6 @@ import (
 	"github.com/go-webauthn/webauthn/protocol/webauthncose"
 	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/gofrs/uuid"
-	"github.com/inhies/go-bytesize"
 	"github.com/pkg/errors"
 	"github.com/rs/cors"
 	"github.com/stretchr/testify/require"
@@ -50,8 +49,8 @@ const (
 	DefaultIdentityTraitsSchemaID                            = "default"
 	DefaultBrowserReturnURL                                  = "default_browser_return_url"
 	DefaultSQLiteMemoryDSN                                   = "sqlite://file::memory:?_fk=true"
-	DefaultPasswordHashingAlgorithm                          = "argon2"
-	DefaultCipherAlgorithm                                   = "xchacha20-poly1305"
+	DefaultPasswordHashingAlgorithm                          = "pbkdf2"
+	DefaultCipherAlgorithm                                   = "aes"
 	UnknownVersion                                           = "unknown version"
 	ViperKeyDSN                                              = "dsn"
 	ViperKeyCourierSMTPURL                                   = "courier.smtp.connection_uri"
@@ -163,17 +162,12 @@ const (
 	ViperKeyDefaultIdentitySchemaID                          = "identity.default_schema_id"
 	ViperKeyIdentitySchemas                                  = "identity.schemas"
 	ViperKeyHasherAlgorithm                                  = "hashers.algorithm"
-	ViperKeyHasherArgon2ConfigMemory                         = "hashers.argon2.memory"
-	ViperKeyHasherArgon2ConfigIterations                     = "hashers.argon2.iterations"
-	ViperKeyHasherArgon2ConfigParallelism                    = "hashers.argon2.parallelism"
-	ViperKeyHasherArgon2ConfigSaltLength                     = "hashers.argon2.salt_length"
-	ViperKeyHasherArgon2ConfigKeyLength                      = "hashers.argon2.key_length"
-	ViperKeyHasherArgon2ConfigExpectedDuration               = "hashers.argon2.expected_duration"
-	ViperKeyHasherArgon2ConfigExpectedDeviation              = "hashers.argon2.expected_deviation"
-	ViperKeyHasherArgon2ConfigDedicatedMemory                = "hashers.argon2.dedicated_memory"
-	ViperKeyHasherBcryptCost                                 = "hashers.bcrypt.cost"
+	ViperKeyHasherPbkdf2ConfigIterations                     = "hashers.pbkdf2.iterations"
+	ViperKeyHasherPbkdf2ConfigSaltLength                     = "hashers.pbkdf2.salt_length"
+	ViperKeyHasherPbkdf2ConfigKeyLength                      = "hashers.pbkdf2.key_length"
+	ViperKeyHasherPbkdf2ConfigExpectedDuration               = "hashers.pbkdf2.expected_duration"
+	ViperKeyHasherPbkdf2ConfigExpectedDeviation              = "hashers.pbkdf2.expected_deviation"
 	ViperKeyCipherAlgorithm                                  = "ciphers.algorithm"
-	ViperKeyCipherAllowInsecureNoop                          = "ciphers.allow_insecure_noop"
 	ViperKeyDatabaseCleanupSleepTables                       = "database.cleanup.sleep.tables"
 	ViperKeyDatabaseCleanupBatchSize                         = "database.cleanup.batch_size"
 	ViperKeyLinkLifespan                                     = "selfservice.methods.link.config.lifespan"
@@ -221,33 +215,31 @@ const (
 )
 
 const (
-	HighestAvailableAAL                 = "highest_available"
-	Argon2DefaultMemory                 = 128 * bytesize.MB
-	Argon2DefaultIterations      uint32 = 1
-	Argon2DefaultSaltLength      uint32 = 16
-	Argon2DefaultKeyLength       uint32 = 32
-	Argon2DefaultDuration               = 500 * time.Millisecond
-	Argon2DefaultDeviation              = 500 * time.Millisecond
-	Argon2DefaultDedicatedMemory        = 1 * bytesize.GB
-	BcryptDefaultCost            uint32 = 12
+	HighestAvailableAAL = "highest_available"
+	// OWASP Password Storage Cheat Sheet minimum for PBKDF2-HMAC-SHA-512.
+	Pbkdf2DefaultIterations uint32 = 210_000
+	Pbkdf2DefaultSaltLength uint32 = 32
+	Pbkdf2DefaultKeyLength  uint32 = 64
+	// Expected wall-clock duration of one PBKDF2-HMAC-SHA-512 verification
+	// at the default iteration count, used to equalize login timing for
+	// unknown identifiers.
+	Pbkdf2ExpectedDuration  = 500 * time.Millisecond
+	Pbkdf2ExpectedDeviation = 500 * time.Millisecond
 )
 
 // DefaultSessionCookieName returns the default cookie name for the kratos session.
 const DefaultSessionCookieName = "ory_kratos_session"
 
 type (
-	Argon2 struct {
-		Memory            bytesize.ByteSize `json:"memory"`
-		Iterations        uint32            `json:"iterations"`
-		Parallelism       uint8             `json:"parallelism"`
-		SaltLength        uint32            `json:"salt_length"`
-		KeyLength         uint32            `json:"key_length"`
-		ExpectedDuration  time.Duration     `json:"expected_duration"`
-		ExpectedDeviation time.Duration     `json:"expected_deviation"`
-		DedicatedMemory   bytesize.ByteSize `json:"dedicated_memory"`
-	}
-	Bcrypt struct {
-		Cost uint32 `json:"cost"`
+	// Pbkdf2 configures the only password hasher, PBKDF2-HMAC-SHA-512.
+	Pbkdf2 struct {
+		Iterations uint32 `json:"iterations"`
+		SaltLength uint32 `json:"salt_length"`
+		KeyLength  uint32 `json:"key_length"`
+		// ExpectedDuration/Deviation bound the timing-equalization delay
+		// on unknown-identifier login paths.
+		ExpectedDuration  time.Duration `json:"expected_duration"`
+		ExpectedDeviation time.Duration `json:"expected_deviation"`
 	}
 	SelfServiceHook struct {
 		Name   string          `json:"hook"`
@@ -347,32 +339,6 @@ type (
 	}
 )
 
-func (c *Argon2) MarshalJSON() ([]byte, error) {
-	type encoded struct {
-		Memory            string `json:"memory"`
-		Iterations        uint32 `json:"iterations"`
-		Parallelism       uint8  `json:"parallelism"`
-		SaltLength        uint32 `json:"salt_length"`
-		KeyLength         uint32 `json:"key_length"`
-		ExpectedDuration  string `json:"minimal_duration"`
-		ExpectedDeviation string `json:"expected_deviation"`
-		DedicatedMemory   string `json:"dedicated_memory"`
-	}
-
-	return json.Marshal(&encoded{
-		Memory:            c.Memory.String(),
-		Iterations:        c.Iterations,
-		Parallelism:       c.Parallelism,
-		SaltLength:        c.SaltLength,
-		KeyLength:         c.KeyLength,
-		ExpectedDuration:  c.ExpectedDuration.String(),
-		ExpectedDeviation: c.ExpectedDeviation.String(),
-		DedicatedMemory:   c.DedicatedMemory.String(),
-	})
-}
-
-var Argon2DefaultParallelism = uint8(runtime.NumCPU() * 2)
-
 const HookGlobal = "global"
 
 func HookStrategyKey(key, strategy string) string {
@@ -435,6 +401,9 @@ func New(ctx context.Context, l *logrusx.Logger, stdOutOrErr io.Writer, ctxer co
 			return nil, err
 		}
 		if err := c.validateCipher(ctx); err != nil {
+			return nil, err
+		}
+		if err := c.validateHasher(ctx); err != nil {
 			return nil, err
 		}
 		if err := c.validateCredentialParameters(ctx); err != nil {
@@ -577,32 +546,37 @@ func (p *Config) SessionName(ctx context.Context) string {
 	return cmp.Or(p.GetProvider(ctx).String(ViperKeySessionName), DefaultSessionCookieName)
 }
 
-func (p *Config) HasherArgon2(ctx context.Context) *Argon2 {
-	// warn about usage of default values and point to the docs
-	// warning will require https://github.com/ory/viper/issues/19
-	return &Argon2{
-		Memory: p.GetProvider(ctx).ByteSizeF(ViperKeyHasherArgon2ConfigMemory, Argon2DefaultMemory),
-		//nolint:gosec // disable G115
-		Iterations: uint32(p.GetProvider(ctx).IntF(ViperKeyHasherArgon2ConfigIterations, int(Argon2DefaultIterations))),
-		//nolint:gosec // disable G115
-		Parallelism: uint8(p.GetProvider(ctx).IntF(ViperKeyHasherArgon2ConfigParallelism, int(Argon2DefaultParallelism))),
-		//nolint:gosec // disable G115
-		SaltLength: uint32(p.GetProvider(ctx).IntF(ViperKeyHasherArgon2ConfigSaltLength, int(Argon2DefaultSaltLength))),
-		//nolint:gosec // disable G115
-		KeyLength:         uint32(p.GetProvider(ctx).IntF(ViperKeyHasherArgon2ConfigKeyLength, int(Argon2DefaultKeyLength))),
-		ExpectedDuration:  p.GetProvider(ctx).DurationF(ViperKeyHasherArgon2ConfigExpectedDuration, Argon2DefaultDuration),
-		ExpectedDeviation: p.GetProvider(ctx).DurationF(ViperKeyHasherArgon2ConfigExpectedDeviation, Argon2DefaultDeviation),
-		DedicatedMemory:   p.GetProvider(ctx).ByteSizeF(ViperKeyHasherArgon2ConfigDedicatedMemory, Argon2DefaultDedicatedMemory),
+func (p *Config) HasherPbkdf2(ctx context.Context) *Pbkdf2 {
+	iterations := uint32(p.GetProvider(ctx).IntF(ViperKeyHasherPbkdf2ConfigIterations, int(Pbkdf2DefaultIterations))) // #nosec G115 -- schema bounds the value
+	if !p.IsInsecureDevMode(ctx) && iterations < Pbkdf2DefaultIterations {
+		iterations = Pbkdf2DefaultIterations
 	}
+	saltLength := uint32(p.GetProvider(ctx).IntF(ViperKeyHasherPbkdf2ConfigSaltLength, int(Pbkdf2DefaultSaltLength))) // #nosec G115 -- schema bounds the value
+	if saltLength < 16 {
+		saltLength = Pbkdf2DefaultSaltLength
+	}
+	keyLength := uint32(p.GetProvider(ctx).IntF(ViperKeyHasherPbkdf2ConfigKeyLength, int(Pbkdf2DefaultKeyLength))) // #nosec G115 -- schema bounds the value
+	if keyLength < 32 || keyLength > 128 {
+		keyLength = Pbkdf2DefaultKeyLength
+	}
+	expectedDuration := p.GetProvider(ctx).DurationF(ViperKeyHasherPbkdf2ConfigExpectedDuration, Pbkdf2ExpectedDuration)
+	if expectedDuration <= 0 {
+		expectedDuration = Pbkdf2ExpectedDuration
+	}
+	expectedDeviation := p.GetProvider(ctx).DurationF(ViperKeyHasherPbkdf2ConfigExpectedDeviation, Pbkdf2ExpectedDeviation)
+	if expectedDeviation <= 0 {
+		expectedDeviation = Pbkdf2ExpectedDeviation
+	}
+	return &Pbkdf2{Iterations: iterations, SaltLength: saltLength, KeyLength: keyLength, ExpectedDuration: expectedDuration, ExpectedDeviation: expectedDeviation}
 }
 
-func (p *Config) HasherBcrypt(ctx context.Context) *Bcrypt {
-	cost := uint32(p.GetProvider(ctx).IntF(ViperKeyHasherBcryptCost, int(BcryptDefaultCost))) // #nosec G115 -- if the user configures a cost > MaxUint32, go falls back to MaxUint32
-	if !p.IsInsecureDevMode(ctx) && cost < BcryptDefaultCost {
-		cost = BcryptDefaultCost
+// validateHasher fails closed on any password hashing algorithm other than
+// PBKDF2-HMAC-SHA-512 ("pbkdf2").
+func (p *Config) validateHasher(ctx context.Context) error {
+	if alg := p.HasherPasswordHashingAlgorithm(ctx); alg != "pbkdf2" {
+		return errors.Errorf("unknown `hashers.algorithm` %q: the only supported value is `pbkdf2` (PBKDF2-HMAC-SHA-512)", alg)
 	}
-
-	return &Bcrypt{Cost: cost}
+	return nil
 }
 
 func (p *Config) DefaultIdentityTraitsSchemaURL(ctx context.Context) (*url.URL, error) {
@@ -941,21 +915,35 @@ func (p *Config) SecretsCipher(ctx context.Context) [][32]byte {
 	return ToCipherSecrets(secrets)
 }
 
+// MinCipherSecretLength is the minimum length of each configured cipher
+// secret. There is no maximum: longer secrets carry more entropy and are
+// accepted. Generate at least 64 characters (openssl rand -hex 32).
+const MinCipherSecretLength = 32
+
+// cipherKeyInfo domain-separates the HKDF-SHA-512 derivation of the
+// AES-256-GCM at-rest key from any other use of the same secret.
+const cipherKeyInfo = "kratos/cipher/aes-256-gcm/v1"
+
+// ToCipherSecrets derives one AES-256-GCM key per usable cipher secret with
+// HKDF-SHA-512 (CNSA-2.0-aligned suite). Secrets shorter than
+// MinCipherSecretLength are unusable and dropped; if none remain, cipher
+// validation fails closed at startup.
 func ToCipherSecrets(secrets []string) [][32]byte {
-	var cleanSecrets []string
-	for k := range secrets {
-		if len(secrets[k]) == 32 {
-			cleanSecrets = append(cleanSecrets, secrets[k])
+	var result [][32]byte
+	for _, secret := range secrets {
+		if len(secret) < MinCipherSecretLength {
+			continue
 		}
+		derived, err := hkdf.Key(sha512.New, []byte(secret), nil, cipherKeyInfo, 32)
+		if err != nil {
+			continue
+		}
+		var key [32]byte
+		copy(key[:], derived)
+		result = append(result, key)
 	}
-	if len(cleanSecrets) == 0 {
+	if result == nil {
 		return [][32]byte{}
-	}
-	result := make([][32]byte, len(cleanSecrets))
-	for n, s := range cleanSecrets {
-		for k, v := range []byte(s) {
-			result[n][k] = v
-		}
 	}
 	return result
 }
@@ -965,7 +953,11 @@ func (p *Config) SecretsPagination(ctx context.Context) [][32]byte {
 
 	encryptionKeys := make([][32]byte, len(secrets))
 	for i, key := range secrets {
-		encryptionKeys[i] = sha512.Sum512_256([]byte(key))
+		derived, err := hkdf.Key(sha512.New, []byte(key), nil, "kratos/pagination-token/aes-256-gcm/v1", 32)
+		if err != nil {
+			continue
+		}
+		copy(encryptionKeys[i][:], derived)
 	}
 
 	return encryptionKeys
@@ -1574,15 +1566,27 @@ func (p *Config) PasswordPolicyConfig(ctx context.Context) *PasswordPolicy {
 }
 
 // DefaultCredentialParameters is the registration algorithm offer order:
-// ML-DSA-44 first (Klawu post-quantum standard), then ES384, ES256 and
-// RS256 classical fallbacks for native platform passkeys (Apple, Google,
-// Samsung, Windows Hello) which do not support ML-DSA yet. EdDSA is
-// deliberately omitted: OWASP retires it alongside P-256.
+// ML-DSA-87 (-50) first (CNSA-2.0-aligned future-first), then the
+// global-standard fallbacks ES256 (-7) and RS256 (-257) for native platform
+// passkeys (Apple, Google, Samsung, Windows Hello) which do not support
+// ML-DSA yet. Middle tiers (ML-DSA-44/65), ES384 and EdDSA are never
+// offered. Login-time acceptance of stored credentials uses exactly the
+// same set (IsAllowedCredentialAlgorithm).
 var DefaultCredentialParameters = []webauthncose.COSEAlgorithmIdentifier{
-	webauthncose.AlgMLDSA44,
-	webauthncose.AlgES384,
+	webauthncose.AlgMLDSA87,
 	webauthncose.AlgES256,
 	webauthncose.AlgRS256,
+}
+
+// IsAllowedCredentialAlgorithm reports whether a COSE algorithm may be
+// offered at registration and accepted at login for a stored credential.
+func IsAllowedCredentialAlgorithm(alg int64) bool {
+	for _, allowed := range DefaultCredentialParameters {
+		if int64(allowed) == alg {
+			return true
+		}
+	}
+	return false
 }
 
 // validateCredentialParameters fails startup on an explicitly configured
@@ -1608,7 +1612,7 @@ func (p *Config) validateCredentialParameters(ctx context.Context) error {
 		for _, a := range configured {
 			alg := webauthncose.COSEAlgorithmIdentifier(a)
 			if !isSupportedCredentialParameter(alg) {
-				return errors.Errorf("invalid %s: unsupported credential algorithm %d (supported: -48, -35, -7, -257)", key, a)
+				return errors.Errorf("invalid %s: unsupported credential algorithm %d (supported: -50, -7, -257)", key, a)
 			}
 			if seen[alg] {
 				return errors.Errorf("invalid %s: duplicate credential algorithm %d", key, a)
@@ -1759,47 +1763,26 @@ func (p *Config) Organizations(ctx context.Context) (orgs []Organization) {
 }
 
 func (p *Config) HasherPasswordHashingAlgorithm(ctx context.Context) string {
-	configValue := p.GetProvider(ctx).StringF(ViperKeyHasherAlgorithm, DefaultPasswordHashingAlgorithm)
-	switch configValue {
-	case "bcrypt":
-		return configValue
-	case "argon2":
-		fallthrough
-	default:
-		return configValue
-	}
+	return p.GetProvider(ctx).StringF(ViperKeyHasherAlgorithm, DefaultPasswordHashingAlgorithm)
 }
 
 func (p *Config) CipherAlgorithm(ctx context.Context) string {
 	return p.GetProvider(ctx).StringF(ViperKeyCipherAlgorithm, DefaultCipherAlgorithm)
 }
 
-// CipherAllowInsecureNoop reports whether the operator explicitly opted in to
-// storing cipher-protected data (for example OIDC provider tokens) in
-// plaintext via the noop cipher. It defaults to false: noop is refused
-// unless this is set.
-func (p *Config) CipherAllowInsecureNoop(ctx context.Context) bool {
-	return p.GetProvider(ctx).BoolF(ViperKeyCipherAllowInsecureNoop, false)
-}
-
-// validateCipher fails closed on cipher misconfiguration instead of silently
-// storing sensitive data in plaintext: the noop algorithm requires an
-// explicit insecure opt-in, a real algorithm requires a usable
-// secrets.cipher key, and unknown algorithms are rejected.
+// validateCipher fails closed on cipher misconfiguration: AES-256-GCM
+// ("aes") is the only at-rest cipher (CNSA-2.0-aligned). Plaintext (noop)
+// and ChaCha-family algorithms are refused, and a usable secrets.cipher secret of at least
+// 32 characters is required (no maximum; 64 or more recommended).
 func (p *Config) validateCipher(ctx context.Context) error {
 	switch alg := p.CipherAlgorithm(ctx); alg {
-	case "noop":
-		if !p.CipherAllowInsecureNoop(ctx) {
-			return errors.New("`ciphers.algorithm` is `noop`, which stores sensitive data (such as OIDC provider tokens) in plaintext: set `ciphers.algorithm` to `xchacha20-poly1305` and provide a 32-character `secrets.cipher` secret, or explicitly set `ciphers.allow_insecure_noop` to `true` to accept plaintext storage")
-		}
-		return nil
-	case "xchacha20-poly1305", "aes":
+	case "aes":
 		if len(p.SecretsCipher(ctx)) == 0 {
-			return errors.Errorf("`ciphers.algorithm` is `%s` but no usable `secrets.cipher` secret is configured: provide at least one secret of exactly 32 characters", alg)
+			return errors.New("`ciphers.algorithm` is `aes` (AES-256-GCM) but no usable `secrets.cipher` secret is configured: provide at least one secret of at least 32 characters (64 or more recommended)")
 		}
 		return nil
 	default:
-		return errors.Errorf("unknown `ciphers.algorithm` %q: must be one of `xchacha20-poly1305`, `aes`, or `noop` (with `ciphers.allow_insecure_noop`)", alg)
+		return errors.Errorf("unknown `ciphers.algorithm` %q: the only supported value is `aes` (AES-256-GCM)", alg)
 	}
 }
 

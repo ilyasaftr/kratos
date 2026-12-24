@@ -37,7 +37,7 @@ func TestCountActiveFirstFactorCredentials(t *testing.T) {
 	_, reg := pkg.NewFastRegistryWithMocks(t)
 	strategy := password.NewStrategy(reg)
 
-	h1, err := hash.NewHasherBcrypt(reg).Generate(t.Context(), []byte("a password"))
+	h1, err := hash.NewHasherPbkdf2(reg).Generate(t.Context(), []byte("a password"))
 	require.NoError(t, err)
 	h2, err := reg.Hasher(t.Context()).Generate(t.Context(), []byte("a password"))
 	require.NoError(t, err)

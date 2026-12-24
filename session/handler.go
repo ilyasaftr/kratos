@@ -1155,8 +1155,18 @@ func (h *Handler) exchangeCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Only the token's SHA-512 hash is stored, so the plaintext cannot be
+	// recovered here: rotate to a fresh token and return that. Any cookie
+	// carrying the previous token stops working.
+	token, err := h.r.SessionPersister().RotateSessionToken(ctx, sess.ID)
+	if err != nil {
+		h.r.Writer().WriteError(w, r, err)
+		return
+	}
+	sess.Token = token
+
 	h.r.Writer().Write(w, r, &CodeExchangeResponse{
-		Token:   sess.Token,
+		Token:   token,
 		Session: sess,
 	})
 }

@@ -42,6 +42,12 @@ export const default_config: OryKratosConfiguration = {
   secrets: {
     cookie: ["PLEASE-CHANGE-ME-I-AM-VERY-INSECURE"],
     cipher: ["secret-thirty-two-character-long"],
+    default: [
+      "e2e-default-secret-0123456789-abcdefghijklmnopqrstuvwxyz-0123456789",
+    ],
+    pagination: [
+      "e2e-pagination-secret-0123456789-abcdefghijklmnopqrstuvwxyz-0123456789",
+    ],
   },
   selfservice: {
     default_browser_return_url: "http://localhost:4455/welcome",

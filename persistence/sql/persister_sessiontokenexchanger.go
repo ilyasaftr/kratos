@@ -16,7 +16,6 @@ import (
 	"github.com/ory/pop/v6"
 	"github.com/ory/x/dbal"
 	"github.com/ory/x/otelx"
-	"github.com/ory/x/randx"
 	"github.com/ory/x/sqlcon"
 )
 
@@ -36,12 +35,17 @@ func (p *Persister) CreateSessionTokenExchanger(ctx context.Context, flowID uuid
 	ctx, span := p.r.Tracer(ctx).Tracer().Start(ctx, "persistence.sql.CreateSessionTokenExchanger")
 	defer otelx.End(span, &err)
 
+	id := uuid.Must(uuid.NewV4())
+	codes := sessiontokenexchange.DeriveCodes(p.r.Config().SecretsSession(ctx)[0], id)
 	e = &sessiontokenexchange.Exchanger{
-		NID:          p.NetworkID(ctx),
-		FlowID:       flowID,
-		InitCode:     randx.MustString(64, randx.AlphaNum),
-		ReturnToCode: randx.MustString(64, randx.AlphaNum),
-		ExpiresAt:    sql.NullTime{Time: time.Now().UTC().Add(sessiontokenexchange.PendingTTL), Valid: true},
+		ID:               id,
+		NID:              p.NetworkID(ctx),
+		FlowID:           flowID,
+		InitCode:         codes.InitCode,
+		ReturnToCode:     codes.ReturnToCode,
+		InitCodeHash:     sessiontokenexchange.HashCode(codes.InitCode),
+		ReturnToCodeHash: sessiontokenexchange.HashCode(codes.ReturnToCode),
+		ExpiresAt:        sql.NullTime{Time: time.Now().UTC().Add(sessiontokenexchange.PendingTTL), Valid: true},
 	}
 
 	return e, p.GetConnection(ctx).Create(e)
@@ -56,6 +60,8 @@ func (p *Persister) GetExchangerFromCode(ctx context.Context, initCode string, r
 	defer otelx.End(span, &err)
 
 	conn := p.GetConnection(ctx)
+	initCode = sessiontokenexchange.HashCode(initCode)
+	returnToCode = sessiontokenexchange.HashCode(returnToCode)
 	now := time.Now().UTC()
 	//#nosec G201 -- TableName is static
 	count, err := conn.RawQuery(fmt.Sprintf(
@@ -92,6 +98,8 @@ func (p *Persister) GetExchangerFromCodeAllowPending(ctx context.Context, initCo
 
 	e = new(sessiontokenexchange.Exchanger)
 	conn := p.GetConnection(ctx)
+	initCode = sessiontokenexchange.HashCode(initCode)
+	returnToCode = sessiontokenexchange.HashCode(returnToCode)
 	if err = conn.Where(`
 nid = ? AND
 init_code = ? AND init_code <> '' AND
@@ -158,10 +166,13 @@ func (p *Persister) CodeForFlow(ctx context.Context, flowID uuid.UUID) (codes *s
 		Where("flow_id = ? AND nid = ? AND init_code <> '' and return_to_code <> '' AND consumed_at IS NULL AND expires_at > ?", flowID, p.NetworkID(ctx), time.Now().UTC()).
 		First(&e)); {
 	case err == nil:
-		return &sessiontokenexchange.Codes{
-			InitCode:     e.InitCode,
-			ReturnToCode: e.ReturnToCode,
-		}, true, nil
+		codes := sessiontokenexchange.DeriveCodes(p.r.Config().SecretsSession(ctx)[0], e.ID)
+		if sessiontokenexchange.HashCode(codes.InitCode) != e.InitCodeHash ||
+			sessiontokenexchange.HashCode(codes.ReturnToCode) != e.ReturnToCodeHash {
+			// Secret rotated since creation: codes are no longer derivable.
+			return nil, false, nil
+		}
+		return &codes, true, nil
 	case errors.Is(err, sqlcon.ErrNoRows()):
 		return nil, false, nil
 	default:

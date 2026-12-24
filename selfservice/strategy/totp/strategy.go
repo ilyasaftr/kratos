@@ -93,8 +93,8 @@ func (s *Strategy) CountActiveMultiFactorCredentials(_ context.Context, cc map[i
 				return 0, errors.WithStack(err)
 			}
 
-			_, err := otp.NewKeyFromURL(conf.TOTPURL)
-			if len(conf.TOTPURL) > 0 && err == nil {
+			key, err := otp.NewKeyFromURL(conf.TOTPURL)
+			if len(conf.TOTPURL) > 0 && err == nil && key.Algorithm() == Algorithm {
 				count++
 			}
 		}

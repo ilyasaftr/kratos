@@ -87,6 +87,7 @@ context("2FA with various methods", () => {
               cy.wrap($e).type(
                 new TOTP({
                   secret,
+                  algorithm: "SHA512",
                 }).generate(),
               )
             })
@@ -127,6 +128,7 @@ context("2FA with various methods", () => {
               cy.wrap($e).type(
                 new TOTP({
                   secret,
+                  algorithm: "SHA512",
                 }).generate(),
               )
             })

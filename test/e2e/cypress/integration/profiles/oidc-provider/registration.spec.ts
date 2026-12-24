@@ -125,46 +125,28 @@ context("OpenID Provider", () => {
     })
 
     // use the hydra origin to make a new OAuth request from it
-    cy.get("body")
-      .then((body$) => {
-        // Credits https://github.com/suchipi, https://github.com/cypress-io/cypress/issues/944#issuecomment-444312914
-        const appWindow = body$[0].ownerDocument.defaultView
-        const appIframe = appWindow.parent.document.querySelector("iframe")
-
-        return new Promise((resolve) => {
-          appIframe.onload = () => resolve(undefined)
-          appWindow.location.href = "http://localhost:4744/health/ready"
-        })
+    cy.request("http://localhost:4744/health/ready").then(() => {
+      // we don't want to redirect here since we only want the login challenge from hydra
+      // we reusing the challenge to navigate to the registration page
+      cy.request({
+        url: oauth2.getDefaultAuthorizeURL(client),
+        followRedirect: false,
       })
-      .then(() => {
-        // we don't want to redirect here since we only want the login challenge from hydra
-        // we reusing the challenge to navigate to the registration page
-        cy.request({
-          url: oauth2.getDefaultAuthorizeURL(client),
-          followRedirect: false,
+        .then((res) => {
+          expect(res.redirectedToUrl).to.include("login_challenge")
+          return new URL(res.redirectedToUrl).searchParams.get(
+            "login_challenge",
+          )
         })
-          .then((res) => {
-            expect(res.redirectedToUrl).to.include("login_challenge")
-            return new URL(res.redirectedToUrl).searchParams.get(
-              "login_challenge",
-            )
+        .then((login_challenge) => {
+          cy.window().then((win) => {
+            win.location.href =
+              APP_URL +
+              "/self-service/registration/browser?login_challenge=" +
+              login_challenge
           })
-          .then((login_challenge) => {
-            cy.get("body").then((body$) => {
-              const appWindow = body$[0].ownerDocument.defaultView
-              const appIframe =
-                appWindow.parent.document.querySelector("iframe")
-
-              return new Promise((resolve) => {
-                appIframe.onload = () => resolve(undefined)
-                appWindow.location.href =
-                  APP_URL +
-                  "/self-service/registration/browser?login_challenge=" +
-                  login_challenge
-              })
-            })
-          })
-      })
+        })
+    })
 
     httpbin.checkToken(client, scope, (token: any) => {
       expect(token).to.have.property("access_token")

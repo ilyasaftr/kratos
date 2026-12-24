@@ -53,7 +53,7 @@ func createIdentity(t *testing.T, reg driver.Registry) (*identity.Identity, []id
 		if k%3 == 1 {
 			usedAt = sqlxx.NullTime(time.Unix(int64(1629199958+k), 0))
 		}
-		codes[k] = identity.RecoveryCode{Code: fmt.Sprintf("key-%d", k), UsedAt: usedAt}
+		codes[k] = identity.RecoveryCode{CodeHash: identity.HashRecoveryCode(fmt.Sprintf("key-%d", k)), UsedAt: usedAt}
 	}
 	identifier := x.NewUUID().String() + "@ory.sh"
 	password := x.NewUUID().String()
@@ -101,7 +101,7 @@ func createIdentity(t *testing.T, reg driver.Registry) (*identity.Identity, []id
 func createIdentityWithImportedLookupViaCreate(ctx context.Context, t *testing.T, reg driver.Registry) (*identity.Identity, []identity.RecoveryCode) {
 	codes := make([]identity.RecoveryCode, 4)
 	for k := range codes {
-		codes[k] = identity.RecoveryCode{Code: fmt.Sprintf("imported-key-%d", k)}
+		codes[k] = identity.RecoveryCode{CodeHash: identity.HashRecoveryCode(fmt.Sprintf("imported-key-%d", k))}
 	}
 	identifier := x.NewUUID().String() + "@ory.sh"
 	password := x.NewUUID().String()
@@ -165,7 +165,7 @@ func createIdentityWithImportedLookupViaUpdate(ctx context.Context, t *testing.T
 
 	codes := make([]identity.RecoveryCode, 4)
 	for k := range codes {
-		codes[k] = identity.RecoveryCode{Code: fmt.Sprintf("imported-key-%d", k)}
+		codes[k] = identity.RecoveryCode{CodeHash: identity.HashRecoveryCode(fmt.Sprintf("imported-key-%d", k))}
 	}
 	rc, err := json.Marshal(&identity.CredentialsLookupConfig{RecoveryCodes: codes})
 	require.NoError(t, err)
@@ -216,7 +216,7 @@ func TestCompleteSettings(t *testing.T) {
 		return testhelpers.SettingsMakeRequest(t, false, spa, f, browserClient, testhelpers.EncodeFormAsJSON(t, spa, values))
 	}
 
-	t.Run("case=hide recovery codes behind reveal button and show disable button", func(t *testing.T) {
+	t.Run("case=show regenerate and disable buttons when codes exist", func(t *testing.T) {
 		id, _ := createIdentity(t, reg)
 		browserClient := testhelpers.NewHTTPClientWithIdentitySessionToken(ctx, t, reg, id)
 
@@ -263,11 +263,11 @@ func TestCompleteSettings(t *testing.T) {
 
 		body, res := doAPIFlow(t, func(v url.Values) {
 			v.Del("csrf_token")
-			v.Set(node.LookupReveal, "true")
+			v.Set(node.LookupRegenerate, "true")
 		}, id)
 
 		assert.Contains(t, res.Request.URL.String(), publicTS.URL+settings.RouteSubmitFlow)
-		testhelpers.SnapshotTExcept(t, json.RawMessage(gjson.Get(body, "ui.nodes").Raw), []string{"0.attributes.value"})
+		testhelpers.SnapshotTExcept(t, json.RawMessage(gjson.Get(body, "ui.nodes").Raw), []string{"0.attributes.value", "1.attributes.text"})
 	})
 
 	t.Run("case=should fail if CSRF token is invalid", func(t *testing.T) {
@@ -276,7 +276,7 @@ func TestCompleteSettings(t *testing.T) {
 		t.Run("type=browser", func(t *testing.T) {
 			body, res := doBrowserFlow(t, false, func(v url.Values) {
 				v.Del("csrf_token")
-				v.Set(node.LookupReveal, "true")
+				v.Set(node.LookupRegenerate, "true")
 			}, id)
 
 			assert.Contains(t, res.Request.URL.String(), errTS.URL)
@@ -286,7 +286,7 @@ func TestCompleteSettings(t *testing.T) {
 		t.Run("type=spa", func(t *testing.T) {
 			body, res := doBrowserFlow(t, true, func(v url.Values) {
 				v.Del("csrf_token")
-				v.Set(node.LookupReveal, "true")
+				v.Set(node.LookupRegenerate, "true")
 			}, id)
 
 			assert.Contains(t, res.Request.URL.String(), publicTS.URL+settings.RouteSubmitFlow)
@@ -315,7 +315,7 @@ func TestCompleteSettings(t *testing.T) {
 			{
 				d: "reveal",
 				v: func(v url.Values) {
-					v.Set(node.LookupReveal, "true")
+					v.Set(node.LookupRegenerate, "true")
 				},
 			},
 			{
@@ -412,14 +412,14 @@ func TestCompleteSettings(t *testing.T) {
 		t.Run("type=api", func(t *testing.T) {
 			actual, res := doAPIFlow(t, payload, id)
 			assert.Equal(t, http.StatusOK, res.StatusCode)
-			testhelpers.SnapshotTExcept(t, json.RawMessage(gjson.Get(actual, "ui.nodes").Raw), []string{"0.attributes.value"})
+			testhelpers.SnapshotTExcept(t, json.RawMessage(gjson.Get(actual, "ui.nodes").Raw), []string{"0.attributes.value", "1.attributes.text"})
 			checkIdentity(t)
 		})
 
 		t.Run("type=spa", func(t *testing.T) {
 			actual, res := doBrowserFlow(t, true, payload, id)
 			assert.Equal(t, http.StatusOK, res.StatusCode)
-			testhelpers.SnapshotTExcept(t, json.RawMessage(gjson.Get(actual, "ui.nodes").Raw), []string{"0.attributes.value"})
+			testhelpers.SnapshotTExcept(t, json.RawMessage(gjson.Get(actual, "ui.nodes").Raw), []string{"0.attributes.value", "1.attributes.text"})
 			checkIdentity(t)
 		})
 
@@ -427,7 +427,7 @@ func TestCompleteSettings(t *testing.T) {
 			actual, res := doBrowserFlow(t, false, payload, id)
 			assert.Equal(t, http.StatusOK, res.StatusCode)
 			assert.Contains(t, res.Request.URL.String(), uiTS.URL)
-			testhelpers.SnapshotTExcept(t, json.RawMessage(gjson.Get(actual, "ui.nodes").Raw), []string{"0.attributes.value"})
+			testhelpers.SnapshotTExcept(t, json.RawMessage(gjson.Get(actual, "ui.nodes").Raw), []string{"0.attributes.value", "1.attributes.text"})
 			checkIdentity(t)
 		})
 	})
@@ -453,7 +453,6 @@ func TestCompleteSettings(t *testing.T) {
 		} {
 			t.Run("credentials="+tc.d, func(t *testing.T) {
 				payload := func(v url.Values) {
-					v.Del(node.LookupReveal)
 					v.Del(node.LookupDisable)
 					v.Set(node.LookupRegenerate, "true")
 				}
@@ -461,7 +460,6 @@ func TestCompleteSettings(t *testing.T) {
 				payloadConfirm := func(v url.Values) {
 					v.Del(node.LookupRegenerate)
 					v.Del(node.LookupDisable)
-					v.Del(node.LookupReveal)
 					v.Set(node.LookupConfirm, "true")
 				}
 
@@ -557,7 +555,6 @@ func TestCompleteSettings(t *testing.T) {
 			t.Run("credentials="+tc.d, func(t *testing.T) {
 				payloadConfirm := func(v url.Values) {
 					v.Del(node.LookupRegenerate)
-					v.Del(node.LookupReveal)
 					v.Set(node.LookupDisable, "true")
 				}
 

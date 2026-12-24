@@ -633,8 +633,21 @@ type AdminIdentityImportCredentialsLookupSecret struct {
 //
 // swagger:model identityWithCredentialsLookup SecretConfig
 type AdminIdentityImportCredentialsLookupSecretConfig struct {
-	// Codes is a list of "lookup secret" codes configured for the user.
-	Codes []RecoveryCode `json:"codes"`
+	// Codes is a list of plaintext "lookup secret" codes configured for
+	// the user. They are stored only as SHA-512 hashes.
+	Codes []AdminIdentityImportLookupCode `json:"codes"`
+}
+
+// AdminIdentityImportLookupCode is a plaintext recovery code supplied at
+// import time.
+//
+// swagger:model identityWithCredentialsLookupCode
+type AdminIdentityImportLookupCode struct {
+	// Code is the plaintext recovery code.
+	Code string `json:"code"`
+
+	// UsedAt indicates whether and when the code was used.
+	UsedAt sqlxx.NullTime `json:"used_at,omitempty"`
 }
 
 // Create Identity and Import Password Credentials

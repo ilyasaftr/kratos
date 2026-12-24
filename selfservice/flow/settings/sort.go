@@ -26,7 +26,6 @@ func sortNodes(ctx context.Context, n node.Nodes, schemaRef string) error {
 		node.SortStableGroups(node.DeviceAuthnGroup),
 		node.SortUseOrderAppend([]string{
 			// Lookup
-			node.LookupReveal,
 			node.LookupRegenerate,
 			node.LookupCodes,
 			node.LookupConfirm,

@@ -89,12 +89,10 @@ secrets:
     - 32-LONG-SECRET-NOT-SECURE-AT-ALL
 
 ciphers:
-  algorithm: xchacha20-poly1305
+  algorithm: aes
 
 hashers:
-  algorithm: bcrypt
-  bcrypt:
-    cost: 8
+  algorithm: pbkdf2
 
 identity:
   default_schema_id: default

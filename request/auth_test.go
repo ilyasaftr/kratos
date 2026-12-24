@@ -4,7 +4,11 @@
 package request
 
 import (
+	"crypto/hmac"
+	"crypto/sha512"
+	"encoding/hex"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/go-retryablehttp"
@@ -16,7 +20,7 @@ func TestNoopAuthStrategy(t *testing.T) {
 	req := retryablehttp.Request{Request: &http.Request{Header: map[string][]string{}}}
 	auth := noopAuthStrategy{}
 
-	auth.apply(&req)
+	_ = auth.apply(&req)
 
 	assert.Empty(t, req.Header, "Empty auth strategy shall not modify any request headers")
 }
@@ -28,7 +32,7 @@ func TestBasicAuthStrategy(t *testing.T) {
 		password: "test-pass",
 	}
 
-	auth.apply(&req)
+	_ = auth.apply(&req)
 
 	assert.Len(t, req.Header, 1)
 
@@ -45,7 +49,7 @@ func TestApiKeyInHeaderStrategy(t *testing.T) {
 		value: "my-api-key-value",
 	}
 
-	auth.apply(&req)
+	_ = auth.apply(&req)
 
 	require.Len(t, req.Header, 1)
 
@@ -61,7 +65,7 @@ func TestApiKeyInCookieStrategy(t *testing.T) {
 		value: "my-api-key-value",
 	}
 
-	auth.apply(&req)
+	_ = auth.apply(&req)
 
 	cookies := req.Cookies()
 	assert.Len(t, cookies, 1)
@@ -117,4 +121,28 @@ func TestAuthStrategy(t *testing.T) {
 			assert.IsTypef(t, tc.expected, strategy, "auth strategy should be of the expected type")
 		})
 	}
+}
+
+func TestHMACSHA512AuthStrategy(t *testing.T) {
+	secret := strings.Repeat("s", 64)
+	strategy, err := authStrategy("hmac_sha512", map[string]any{"secret": secret})
+	require.NoError(t, err)
+
+	req, err := retryablehttp.NewRequest(http.MethodPost, "https://example.com/hook", []byte("hello"))
+	require.NoError(t, err)
+	require.NoError(t, strategy.apply(req))
+
+	header := req.Header.Get("X-Klawu-Webhook-Signature")
+	require.True(t, strings.HasPrefix(header, "t="), header)
+	parts := strings.Split(header, ",v1=")
+	require.Len(t, parts, 2)
+	ts := strings.TrimPrefix(parts[0], "t=")
+	mac := hmac.New(sha512.New, []byte(secret))
+	mac.Write([]byte(ts + ".hello"))
+	assert.Equal(t, hex.EncodeToString(mac.Sum(nil)), parts[1])
+	assert.Len(t, parts[1], 128)
+
+	// Short secrets are refused fail-closed.
+	_, err = authStrategy("hmac_sha512", map[string]any{"secret": "short"})
+	require.Error(t, err)
 }

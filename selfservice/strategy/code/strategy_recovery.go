@@ -4,7 +4,7 @@
 package code
 
 import (
-	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
@@ -467,7 +467,7 @@ func (s *Strategy) retryRecoveryFlow(w http.ResponseWriter, r *http.Request, ft 
 }
 
 func AddressToHashBase64(address string) string {
-	hash := sha256.Sum256([]byte(address))
+	hash := sha512.Sum512([]byte(address))
 	return base64.StdEncoding.EncodeToString(hash[:])
 }
 

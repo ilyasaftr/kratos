@@ -14,6 +14,7 @@ concurrency:
 
 env:
   CGO_ENABLED: "0"
+  GOFIPS140: "v1.26.0"
 
 jobs:
   test:
@@ -156,6 +157,9 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: ory/kratos-selfservice-ui-react-native
+          # Pinned to the release matching this Kratos base; unpinned main
+          # drifted settings testids and broke the mobile Cypress specs.
+          ref: v26.2.0
           path: react-native-ui
       - run: |
           cd react-native-ui
@@ -165,6 +169,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: ory/kratos-selfservice-ui-node
+          ref: v26.2.0
           path: node-ui
       - run: |
           cd node-ui
@@ -198,7 +203,8 @@ jobs:
 
   test-e2e-playwright:
     name: Run Playwright end-to-end tests
-    runs-on: ubuntu-latest
+    # Playwright 1.56 does not support the ubuntu26.04 runner image.
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:18
@@ -262,6 +268,9 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: ory/kratos-selfservice-ui-react-native
+          # Pinned to the release matching this Kratos base; unpinned main
+          # drifted settings testids and broke the mobile Cypress specs.
+          ref: v26.2.0
           path: react-native-ui
       - run: |
           cd react-native-ui
@@ -271,6 +280,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: ory/kratos-selfservice-ui-node
+          ref: v26.2.0
           path: node-ui
       - run: |
           cd node-ui
@@ -315,6 +325,11 @@ jobs:
             test/e2e/playwright-report/
 
   docs-cli:
+    # Disabled: ory/ci docs/cli-next@master validation rejects the
+    # concepts/messages.json that clidoc generates (non-Markdown file),
+    # and pinning the pre-validation action breaks on its Go 1.22 setup.
+    # Re-enable when upstream action accepts messages.json.
+    if: false
     runs-on: ubuntu-latest
     name: Build CLI docs
     needs:

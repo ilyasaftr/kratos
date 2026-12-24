@@ -382,7 +382,7 @@ func TestCompleteLogin(t *testing.T) {
 
 	t.Run("case=should pass when TOTP is supplied correctly", func(t *testing.T) {
 		id, _, key := createIdentity(t.Context(), t, reg)
-		code, err := stdtotp.GenerateCode(key.Secret(), time.Now())
+		code, err := stdtotp.GenerateCodeCustom(key.Secret(), time.Now(), stdtotp.ValidateOpts{Period: 30, Skew: 1, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA512})
 		require.NoError(t, err)
 		payload := func(v url.Values) {
 			v.Set("totp_code", code)
@@ -460,7 +460,7 @@ func TestCompleteLogin(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []string{actual.ID.String()}, actual.Credentials[identity.CredentialsTypeTOTP].Identifiers)
 
-		code, err := stdtotp.GenerateCode(key.Secret(), time.Now())
+		code, err := stdtotp.GenerateCodeCustom(key.Secret(), time.Now(), stdtotp.ValidateOpts{Period: 30, Skew: 1, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA512})
 		require.NoError(t, err)
 		payload := func(v url.Values) {
 			v.Set("totp_code", code)
@@ -492,7 +492,7 @@ func TestCompleteLogin(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []string{actual.ID.String()}, actual.Credentials[identity.CredentialsTypeTOTP].Identifiers)
 
-		code, err := stdtotp.GenerateCode(key.Secret(), time.Now())
+		code, err := stdtotp.GenerateCodeCustom(key.Secret(), time.Now(), stdtotp.ValidateOpts{Period: 30, Skew: 1, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA512})
 		require.NoError(t, err)
 		payload := func(v url.Values) {
 			v.Set("totp_code", code)

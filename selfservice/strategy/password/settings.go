@@ -176,7 +176,7 @@ func (s *Strategy) continueSettingsFlow(ctx context.Context, r *http.Request, ct
 	// Extract an immutable value to avoid data races between goroutines.
 	oldHashedPassword := getPasswordHashFromCredential(i.Credentials)
 
-	// Do in parallel due to limitations of the `bcrypt` library and for performance:
+	// Do in parallel for performance:
 	// - `hash(newPassword)` (expensive).
 	// - Check that the new password is not the same as the old password,
 	//   which internally computes `hash(newPassword)` (expensive).

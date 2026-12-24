@@ -58,7 +58,7 @@ func TestImportCredentialsPassword(t *testing.T) {
 			},
 			credentials: &identity.AdminIdentityImportCredentialsPassword{
 				Config: identity.AdminIdentityImportCredentialsPasswordConfig{
-					HashedPassword: "$2a$10$JCU0ELjU1TCnFbV2jLi7huEQjVWZG0HzXQq/BWZyO30XR6DJxwN72",
+					HashedPassword: "$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$7hRed4bGU0WkahvmPXpc0emcW3B5qmVf46+JoZ0+6f1Mw8cay3uG/G3ms/Rrnu7gCG6bszo0M8Qp7AUC5SI73g==",
 				},
 			},
 			verify: func(t *testing.T, i *identity.Identity) {
@@ -68,7 +68,7 @@ func TestImportCredentialsPassword(t *testing.T) {
 				var config identity.CredentialsPassword
 				require.NoError(t, json.Unmarshal(creds.Config, &config))
 
-				assert.Equal(t, "$2a$10$JCU0ELjU1TCnFbV2jLi7huEQjVWZG0HzXQq/BWZyO30XR6DJxwN72", config.HashedPassword)
+				assert.Equal(t, "$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$7hRed4bGU0WkahvmPXpc0emcW3B5qmVf46+JoZ0+6f1Mw8cay3uG/G3ms/Rrnu7gCG6bszo0M8Qp7AUC5SI73g==", config.HashedPassword)
 				assert.False(t, config.UsePasswordMigrationHook)
 			},
 		},

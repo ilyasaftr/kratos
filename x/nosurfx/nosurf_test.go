@@ -34,7 +34,7 @@ func TestNosurfBaseCookieHandler(t *testing.T) {
 	require.NoError(t, conf.Set(ctx, config.ViperKeyPublicBaseURL, "http://foo.com/bar"))
 
 	cookie := nosurfx.NosurfBaseCookieHandler(reg)(httptest.NewRecorder(), httptest.NewRequest("GET", "https://foo/bar", nil))
-	assert.EqualValues(t, "csrf_token_01c86631efd1537ee34a98e75884a6e21dd8e2d9e944934bca21204106bfd32f", cookie.Name, "base64 representation of http://foo.com/bar")
+	assert.EqualValues(t, "csrf_token_bc29b2de6052ce049a99fb33961217091619f3aa9371671e2e4ed7a1529447ce2fcd2fdc45f961e344db8f83a22ec223d145fd67c659953884e0b6232b5cb9ee", cookie.Name, "base64 representation of http://foo.com/bar")
 	assert.EqualValues(t, http.SameSiteLaxMode, cookie.SameSite, "is set to lax because https/secure is false - chrome rejects none samesite on non-https")
 	assert.EqualValues(t, nosurf.MaxAge, cookie.MaxAge)
 	assert.EqualValues(t, "/", cookie.Path, "cookie path is site root by default")

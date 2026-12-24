@@ -129,7 +129,7 @@ func createIdentityToRecover(t *testing.T, reg *driver.RegistryDefault, email st
 			"password": {
 				Type:        "password",
 				Identifiers: []string{email},
-				Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$2a$08$.cOYmAd.vCpDOoiVJrO5B.hjTLKQQ6cAK40u8uB.FnZDyPvVvQ9Q."}`),
+				Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$FWhvU3QKcLm6ijttVlNZ31UoOxv/YMWBtDb5uFEwojbkqthQflggqAFpsjkULXK3HZ23dLZX+XT3Fdgjjy6jjw=="}`),
 			},
 		},
 		Traits:   identity.Traits(fmt.Sprintf(`{"email":"%s"}`, email)),
@@ -2730,7 +2730,7 @@ func createIdentityToRecoverPhone(t *testing.T, reg *driver.RegistryDefault, add
 			"password": {
 				Type:        "password",
 				Identifiers: []string{address},
-				Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$2a$08$.cOYmAd.vCpDOoiVJrO5B.hjTLKQQ6cAK40u8uB.FnZDyPvVvQ9Q."}`),
+				Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$FWhvU3QKcLm6ijttVlNZ31UoOxv/YMWBtDb5uFEwojbkqthQflggqAFpsjkULXK3HZ23dLZX+XT3Fdgjjy6jjw=="}`),
 			},
 		},
 		Traits:   identity.Traits(fmt.Sprintf(`{"phone":"%s"}`, address)),
@@ -3481,7 +3481,7 @@ func createIdentityToRecoverEmailAndPhone(t *testing.T, reg *driver.RegistryDefa
 			"password": {
 				Type:        "password",
 				Identifiers: []string{phone},
-				Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$2a$08$.cOYmAd.vCpDOoiVJrO5B.hjTLKQQ6cAK40u8uB.FnZDyPvVvQ9Q."}`),
+				Config:      sqlxx.JSONRawMessage(`{"hashed_password":"$pbkdf2-sha512$i=210000,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$FWhvU3QKcLm6ijttVlNZ31UoOxv/YMWBtDb5uFEwojbkqthQflggqAFpsjkULXK3HZ23dLZX+XT3Fdgjjy6jjw=="}`),
 			},
 		},
 		Traits:   identity.Traits(fmt.Sprintf(`{"email":"%s", "phone":"%s"}`, email, phone)),

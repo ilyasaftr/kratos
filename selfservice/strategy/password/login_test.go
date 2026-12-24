@@ -6,7 +6,6 @@ package password_test
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	_ "embed"
 	"encoding/base64"
 	"encoding/json"
@@ -16,7 +15,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -329,7 +327,7 @@ func TestCompleteLogin(t *testing.T) {
 	t.Run("should return an error because the credentials are invalid (user does not exist)", func(t *testing.T) {
 		check := func(t *testing.T, body string, start time.Time) {
 			delay := time.Since(start)
-			minConfiguredDelay := conf.HasherArgon2(t.Context()).ExpectedDuration - conf.HasherArgon2(t.Context()).ExpectedDeviation
+			minConfiguredDelay := conf.HasherPbkdf2(t.Context()).ExpectedDuration - conf.HasherPbkdf2(t.Context()).ExpectedDeviation
 			assert.GreaterOrEqual(t, delay, minConfiguredDelay)
 			assert.NotEmpty(t, gjson.Get(body, "id").String(), "%s", body)
 			assert.Contains(t, gjson.Get(body, "ui.action").String(), publicTS.URL+login.RouteSubmitFlow, "%s", body)
@@ -1016,15 +1014,11 @@ func TestCompleteLogin(t *testing.T) {
 		})
 	})
 
-	t.Run("should upgrade password not primary hashing algorithm", func(t *testing.T) {
+	t.Run("should upgrade password hash below configured parameters", func(t *testing.T) {
 		identifier, pwd := x.NewUUID().String()+"@google.com", "password"
-		h := &hash.Pbkdf2{
-			Algorithm:  "sha256",
-			Iterations: 100000,
-			SaltLength: 32,
-			KeyLength:  32,
-		}
-		p, _ := h.Generate(t.Context(), []byte(pwd))
+		// PBKDF2-HMAC-SHA-512 of "password" at 100 iterations, below the
+		// configured strength: login succeeds and rehashes.
+		p := []byte("$pbkdf2-sha512$i=100,l=64$AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=$+8NvMSrWxL1asz/FcoHim315WniNmLG/kAKToXryh2YSYy0dhbAWmUphTxhmiXcU55oxPzngxBGTddYc57omqA==")
 
 		iId := x.NewUUID()
 		require.NoError(t, reg.PrivilegedIdentityPool().CreateIdentity(t.Context(), &identity.Identity{
@@ -1068,7 +1062,8 @@ func TestCompleteLogin(t *testing.T) {
 		var o identity.CredentialsPassword
 		require.NoError(t, json.NewDecoder(bytes.NewBuffer(c.Config)).Decode(&o))
 		assert.True(t, reg.Hasher(t.Context()).Understands([]byte(o.HashedPassword)), "%s", o.HashedPassword)
-		assert.True(t, hash.IsBcryptHash([]byte(o.HashedPassword)), "%s", o.HashedPassword)
+		assert.True(t, hash.IsPbkdf2Hash([]byte(o.HashedPassword)), "%s", o.HashedPassword)
+		assert.NotContains(t, o.HashedPassword, "i=100,")
 
 		// retry after upgraded
 		body = testhelpers.SubmitLoginForm(t, false, browserClient, publicTS, values,
@@ -1076,14 +1071,11 @@ func TestCompleteLogin(t *testing.T) {
 		assert.Equal(t, identifier, gjson.Get(body, "identity.traits.email").String(), "%s", body)
 	})
 
-	t.Run("suite=password rehashing degrades gracefully during login", func(t *testing.T) {
+	t.Run("suite=legacy password hash is rejected at login", func(t *testing.T) {
 		identifier := x.NewUUID().String() + "@google.com"
-		// pwd := "Kd9hUV4Xkcq87VSca6A4fq1iBijrMScBFhkpIPEwBtvTDsBwfqJCqXPPr4TkhOhsd9wFGeB3MzS4bJuesLCAjJc5s1GKJ51zW7F"
-		pwd := randx.MustString(100, randx.AlphaNum) // longer than bcrypt max length
-		require.Greater(t, len(pwd), 72)             // bcrypt max length
-		salt := randx.MustString(32, randx.AlphaNum)
-		sha := sha256.Sum256([]byte(pwd + salt))
-		hashed := "{SSHA256}" + base64.StdEncoding.EncodeToString(slices.Concat(sha[:], []byte(salt)))
+		pwd := randx.MustString(100, randx.AlphaNum)
+		// Legacy SSHA256 hash: neither verified nor upgraded (dev phase).
+		hashed := "{SSHA256}czO44OTV17PcF1cRxWrLZLy9xHd7CWyVYplr1rOhuMlx/7IK"
 		iId := x.NewUUID()
 		require.NoError(t, reg.PrivilegedIdentityPool().CreateIdentity(t.Context(), &identity.Identity{
 			ID:       iId,
@@ -1112,25 +1104,11 @@ func TestCompleteLogin(t *testing.T) {
 			v.Set("method", identity.CredentialsTypePassword.String())
 			v.Set("password", pwd)
 		}
-
 		browserClient := testhelpers.NewClientWithCookies(t)
-
 		body := testhelpers.SubmitLoginForm(t, false, browserClient, publicTS, values,
-			false, false, http.StatusOK, redirTS.URL)
-
-		assert.Equal(t, identifier, gjson.Get(body, "identity.traits.email").String(), "%s", body)
-
-		// check that the password hash algorithm is unchanged
-		_, c, err := reg.PrivilegedIdentityPool().FindByCredentialsIdentifier(t.Context(), identity.CredentialsTypePassword, identifier)
-		require.NoError(t, err)
-		var o identity.CredentialsPassword
-		require.NoError(t, json.NewDecoder(bytes.NewBuffer(c.Config)).Decode(&o))
-		assert.Equal(t, hashed, o.HashedPassword)
-
-		// login still works
-		body = testhelpers.SubmitLoginForm(t, false, browserClient, publicTS, values,
-			false, true, http.StatusOK, redirTS.URL)
-		assert.Equal(t, identifier, gjson.Get(body, "identity.traits.email").String(), "%s", body)
+			false, false, http.StatusOK, uiTS.URL)
+		assert.NotEqual(t, identifier, gjson.Get(body, "identity.traits.email").String(), "%s", body)
+		assert.Contains(t, body, "credentials are invalid", "%s", body)
 	})
 
 	t.Run("suite=password migration hook", func(t *testing.T) {
@@ -1309,7 +1287,8 @@ func TestCompleteLogin(t *testing.T) {
 					var o identity.CredentialsPassword
 					require.NoError(t, json.NewDecoder(bytes.NewBuffer(c.Config)).Decode(&o))
 					assert.True(t, reg.Hasher(ctx).Understands([]byte(o.HashedPassword)), "%s", o.HashedPassword)
-					assert.True(t, hash.IsBcryptHash([]byte(o.HashedPassword)), "%s", o.HashedPassword)
+					assert.True(t, hash.IsPbkdf2Hash([]byte(o.HashedPassword)), "%s", o.HashedPassword)
+					assert.NotContains(t, o.HashedPassword, "i=100,")
 
 					// retry after upgraded
 					body = testhelpers.SubmitLoginForm(t, false, browserClient, publicTS, values,

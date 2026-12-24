@@ -93,17 +93,13 @@ secrets:
     - secret-thirty-two-character-long
 
 ciphers:
-  algorithm: xchacha20-poly1305
+  algorithm: aes
 
 hashers:
-  argon2:
-    memory: 128MB
-    iterations: 1
-    parallelism: 1
-    salt_length: 16
-    key_length: 16
-    dedicated_memory: 1GB
-    expected_deviation: 500ms
-    expected_duration: 500ms
+  algorithm: pbkdf2
+  pbkdf2:
+    iterations: 210000
+    salt_length: 32
+    key_length: 64
 
 version: v1.0.0

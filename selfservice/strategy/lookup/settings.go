@@ -38,7 +38,6 @@ func (s *Strategy) SettingsStrategyID() string {
 }
 
 const (
-	internalContextKeyRevealed    = "revealed"
 	InternalContextKeyRegenerated = "regenerated"
 )
 
@@ -46,7 +45,6 @@ const numCodes = 12
 
 var allSettingsNodes = []string{
 	node.LookupRegenerate,
-	node.LookupReveal,
 	node.LookupRegenerate,
 	node.LookupDisable,
 	node.LookupCodes,
@@ -57,8 +55,6 @@ var allSettingsNodes = []string{
 //
 // swagger:model updateSettingsFlowWithLookupMethod
 type updateSettingsFlowWithLookupMethod struct {
-	// If set to true will reveal the lookup secrets
-	RevealLookup bool `json:"lookup_secret_reveal"`
 
 	// If set to true will regenerate the lookup secrets
 	RegenerateLookup bool `json:"lookup_secret_regenerate"`
@@ -114,14 +110,14 @@ func (s *Strategy) Settings(ctx context.Context, w http.ResponseWriter, r *http.
 		return ctxUpdate, s.handleSettingsError(w, r, ctxUpdate, p, err)
 	}
 
-	if p.RegenerateLookup || p.RevealLookup || p.ConfirmLookup || p.DisableLookup {
+	if p.RegenerateLookup || p.ConfirmLookup || p.DisableLookup {
 		// This method has only two submit buttons
 		p.Method = s.SettingsStrategyID()
 		if err := flow.MethodEnabledAndAllowed(ctx, f.GetFlowName(), s.SettingsStrategyID(), p.Method, s.d); err != nil {
 			return nil, s.handleSettingsError(w, r, ctxUpdate, p, err)
 		}
 	} else {
-		span.SetAttributes(attribute.String("not_responsible_reason", "neither reveal, regenerate, confirm, nor disable was set"))
+		span.SetAttributes(attribute.String("not_responsible_reason", "neither regenerate, confirm, nor disable was set"))
 		return nil, errors.WithStack(flow.ErrStrategyNotResponsible)
 	}
 
@@ -147,7 +143,7 @@ func (s *Strategy) decodeSettingsFlow(r *http.Request, dest interface{}) error {
 }
 
 func (s *Strategy) continueSettingsFlow(ctx context.Context, r *http.Request, ctxUpdate *settings.UpdateContext, p updateSettingsFlowWithLookupMethod) error {
-	if p.ConfirmLookup || p.RevealLookup || p.RegenerateLookup || p.DisableLookup {
+	if p.ConfirmLookup || p.RegenerateLookup || p.DisableLookup {
 		if err := flow.MethodEnabledAndAllowed(ctx, flow.SettingsFlow, s.SettingsStrategyID(), s.SettingsStrategyID(), s.d); err != nil {
 			return err
 		}
@@ -165,19 +161,14 @@ func (s *Strategy) continueSettingsFlow(ctx context.Context, r *http.Request, ct
 
 	if p.ConfirmLookup {
 		return s.continueSettingsFlowConfirm(ctx, ctxUpdate)
-	} else if p.RevealLookup {
-		if err := s.continueSettingsFlowReveal(ctx, ctxUpdate); err != nil {
-			return err
-		}
-		return flow.ErrStrategyAsksToReturnToUI
-	} else if p.DisableLookup {
-		return s.continueSettingsFlowDisable(ctx, ctxUpdate)
 	} else if p.RegenerateLookup {
 		if err := s.continueSettingsFlowRegenerate(ctx, ctxUpdate); err != nil {
 			return err
 		}
 		// regen
 		return flow.ErrStrategyAsksToReturnToUI
+	} else if p.DisableLookup {
+		return s.continueSettingsFlowDisable(ctx, ctxUpdate)
 	}
 
 	return errors.New("ended up in unexpected state")
@@ -196,10 +187,6 @@ func (s *Strategy) continueSettingsFlowDisable(ctx context.Context, ctxUpdate *s
 	}
 
 	ctxUpdate.Flow.UI.Nodes.Upsert(NewRegenerateLookupNode())
-	ctxUpdate.Flow.InternalContext, err = sjson.SetBytes(ctxUpdate.Flow.InternalContext, flow.PrefixInternalContextKey(s.ID(), internalContextKeyRevealed), false)
-	if err != nil {
-		return err
-	}
 	ctxUpdate.Flow.InternalContext, err = sjson.SetRawBytes(ctxUpdate.Flow.InternalContext, flow.PrefixInternalContextKey(s.ID(), InternalContextKeyRegenerated), []byte("{}"))
 	if err != nil {
 		return err
@@ -213,57 +200,19 @@ func (s *Strategy) continueSettingsFlowDisable(ctx context.Context, ctxUpdate *s
 	return nil
 }
 
-func (s *Strategy) continueSettingsFlowReveal(ctx context.Context, ctxUpdate *settings.UpdateContext) error {
-	hasLookup, err := s.identityHasLookup(ctx, ctxUpdate.Session.Identity)
-	if err != nil {
-		return err
-	}
-
-	if !hasLookup {
-		return errors.WithStack(herodot.ErrBadRequest().WithReasonf("Can not reveal lookup codes because you have none."))
-	}
-
-	_, cred, err := s.d.PrivilegedIdentityPool().FindByCredentialsIdentifier(ctx, s.ID(), ctxUpdate.Session.IdentityID.String())
-	if err != nil {
-		return err
-	}
-
-	var creds identity.CredentialsLookupConfig
-	if err := json.Unmarshal(cred.Config, &creds); err != nil {
-		return errors.WithStack(herodot.ErrInternalServerError().WithReasonf("Unable to decode lookup codes from JSON.").WithDebug(err.Error()))
-	}
-
-	for _, n := range allSettingsNodes {
-		ctxUpdate.Flow.UI.Nodes.Remove(n)
-	}
-
-	ctxUpdate.Flow.UI.Nodes.Upsert(creds.ToNode())
-	ctxUpdate.Flow.UI.Nodes.Upsert(NewDisableLookupNode())
-	ctxUpdate.Flow.UI.Nodes.Upsert(NewRegenerateLookupNode())
-
-	ctxUpdate.Flow.InternalContext, err = sjson.SetBytes(ctxUpdate.Flow.InternalContext, flow.PrefixInternalContextKey(s.ID(), internalContextKeyRevealed), true)
-	if err != nil {
-		return err
-	}
-
-	if err := s.d.SettingsFlowPersister().UpdateSettingsFlow(ctx, ctxUpdate.Flow); err != nil {
-		return err
-	}
-
-	return nil
-}
-
 func (s *Strategy) continueSettingsFlowRegenerate(ctx context.Context, ctxUpdate *settings.UpdateContext) error {
+	plaintext := make([]string, numCodes)
 	codes := make([]identity.RecoveryCode, numCodes)
 	for k := range codes {
-		codes[k] = identity.RecoveryCode{Code: randx.MustString(8, randx.AlphaLowerNum)}
+		plaintext[k] = randx.MustString(16, randx.AlphaLowerNum)
+		codes[k] = identity.RecoveryCode{CodeHash: identity.HashRecoveryCode(plaintext[k])}
 	}
 
 	for _, n := range allSettingsNodes {
 		ctxUpdate.Flow.UI.Nodes.Remove(n)
 	}
 
-	ctxUpdate.Flow.UI.Nodes.Upsert((&identity.CredentialsLookupConfig{RecoveryCodes: codes}).ToNode())
+	ctxUpdate.Flow.UI.Nodes.Upsert(identity.PlaintextCodesToNode(plaintext))
 	ctxUpdate.Flow.UI.Nodes.Upsert(NewConfirmLookupNode())
 
 	var err error
@@ -287,7 +236,7 @@ func (s *Strategy) continueSettingsFlowConfirm(ctx context.Context, ctxUpdate *s
 
 	rc := make([]identity.RecoveryCode, len(codes))
 	for k := range rc {
-		rc[k] = identity.RecoveryCode{Code: codes[k].Get("code").String()}
+		rc[k] = identity.RecoveryCode{CodeHash: codes[k].Get("code_hash").String()}
 	}
 
 	co, err := json.Marshal(&identity.CredentialsLookupConfig{RecoveryCodes: rc})
@@ -353,7 +302,7 @@ func (s *Strategy) PopulateSettingsMethod(ctx context.Context, r *http.Request, 
 	}
 
 	if hasLookup {
-		f.UI.Nodes.Upsert(NewRevealLookupNode())
+		f.UI.Nodes.Upsert(NewRegenerateLookupNode())
 		f.UI.Nodes.Upsert(NewDisableLookupNode())
 	} else {
 		f.UI.Nodes.Upsert(NewRegenerateLookupNode())

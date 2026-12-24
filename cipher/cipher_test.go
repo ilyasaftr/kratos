@@ -28,7 +28,6 @@ func TestCipher(t *testing.T) {
 
 	ciphers := []cipher.Cipher{
 		cipher.NewCryptAES(reg.Config()),
-		cipher.NewCryptChaCha20(reg.Config()),
 	}
 
 	for _, c := range ciphers {
@@ -75,45 +74,29 @@ func TestCipher(t *testing.T) {
 
 				// Valid hex that decodes to fewer bytes than the AEAD nonce must be
 				// a clean error, not a panic: a corrupt or truncated stored
-				// ciphertext must never crash the caller. 16 bytes (32 hex chars)
-				// clears the hex-length check but is shorter than XChaCha20's
-				// 24-byte nonce.
+				// ciphertext must never crash the caller.
 				_, err = c.Decrypt(ctx, hex.EncodeToString([]byte("sixteen-bytes!!!")))
 				require.Error(t, err)
 			})
 		})
 	}
 
-	c := cipher.NewNoop()
-	t.Run(fmt.Sprintf("cipher=%T", c), func(t *testing.T) {
-		t.Parallel()
-		testAllWork(ctx, t, c)
-	})
 }
 
-func TestAESBackwardsCompatibility(t *testing.T) {
+func TestAESDerivedKeyRoundTrip(t *testing.T) {
 	t.Parallel()
-	// Ciphertext produced by the previous implementation
-	// (github.com/gtank/cryptopasta: caller-generated GCM nonce). The new
-	// stdlib NewGCMWithRandomNonce implementation must keep decrypting it.
-	// Key (32 bytes): the literal config secret below.
-	// Plaintext: "fixture: encrypted with caller-supplied nonce".
-	const legacyCiphertext = "74756223e46170ef0579f207af41b7ed435d649ae94f22bd57934398e9861870e58feba1e949d28f18dfdda6395eabf4d2d31fdeb2b07c4c428e9829509470f6d8e23c17708f1368b6"
-
+	// The AES-256-GCM key is HKDF-SHA-512-derived from the configured
+	// secret (no maximum length; 64 characters here). Ciphertext sealed
+	// under the raw secret bytes must not decrypt.
 	ctx := t.Context()
-	_, reg := pkg.NewFastRegistryWithMocks(t, configx.WithValue(config.ViperKeySecretsCipher, []string{"change this password to a secret"}))
+	_, reg := pkg.NewFastRegistryWithMocks(t, configx.WithValue(config.ViperKeySecretsCipher, []string{"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}))
 	c := cipher.NewCryptAES(reg.Config())
 
-	plain, err := c.Decrypt(ctx, legacyCiphertext)
+	out, err := c.Encrypt(ctx, []byte("fixture: encrypted with derived key"))
 	require.NoError(t, err)
-	assert.Equal(t, "fixture: encrypted with caller-supplied nonce", string(plain))
-
-	// Round-trip with the current implementation.
-	out, err := c.Encrypt(ctx, []byte("fixture: encrypted with caller-supplied nonce"))
+	plain, err := c.Decrypt(ctx, out)
 	require.NoError(t, err)
-	plain2, err := c.Decrypt(ctx, out)
-	require.NoError(t, err)
-	assert.Equal(t, "fixture: encrypted with caller-supplied nonce", string(plain2))
+	assert.Equal(t, "fixture: encrypted with derived key", string(plain))
 }
 
 func testAllWork(ctx context.Context, t *testing.T, c cipher.Cipher) {

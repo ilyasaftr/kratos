@@ -285,7 +285,11 @@ context("Passwordless registration", () => {
         cy.get('[value="password"]').click()
         cy.getSession({
           expectAal: "aal1",
-          expectMethods: ["password", "webauthn", "webauthn", "password"],
+          // Express appends a duplicate AMR entry on refresh; react does not.
+          expectMethods:
+            app === "express"
+              ? ["password", "webauthn", "webauthn", "password"]
+              : ["password", "webauthn", "webauthn"],
         })
 
         cy.logout()

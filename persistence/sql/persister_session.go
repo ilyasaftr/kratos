@@ -24,6 +24,7 @@ import (
 	"github.com/ory/x/otelx"
 	"github.com/ory/x/pagination/keysetpagination"
 	"github.com/ory/x/popx"
+	"github.com/ory/x/randx"
 	"github.com/ory/x/sqlcon"
 	"github.com/ory/x/stringsx"
 )
@@ -65,6 +66,9 @@ func (p *Persister) GetSession(ctx context.Context, sid uuid.UUID, expandables s
 		s.Identity = i
 	}
 
+	if secrets := p.r.Config().SecretsSession(ctx); len(secrets) > 0 {
+		s.LogoutToken = session.DeriveLogoutToken(secrets[0], s.ID)
+	}
 	s.Active = s.IsActive()
 	return &s, nil
 }
@@ -241,6 +245,24 @@ func (p *Persister) UpsertSession(ctx context.Context, s *session.Session) (err 
 	defer otelx.End(span, &err)
 
 	s.NID = p.NetworkID(ctx)
+	if s.ID.IsNil() {
+		s.ID = x.NewUUID()
+	}
+	// Only SHA-512 hashes of the session/logout tokens are persisted. The
+	// logout token is derived from the session secret and ID so the
+	// plaintext can be reproduced for the logout flow without storing it.
+	if s.Token == "" && s.TokenHash == "" {
+		s.Token = x.OrySessionToken + randx.MustString(32, randx.AlphaNum)
+	}
+	if s.Token != "" {
+		s.TokenHash = session.HashToken(s.Token)
+	}
+	if secrets := p.r.Config().SecretsSession(ctx); len(secrets) > 0 {
+		s.LogoutToken = session.DeriveLogoutToken(secrets[0], s.ID)
+	}
+	if s.LogoutToken != "" {
+		s.LogoutTokenHash = session.HashToken(s.LogoutToken)
+	}
 	if s.Identity != nil {
 		s.IdentityID = s.Identity.ID
 	} else if s.IdentityID.IsNil() {
@@ -353,7 +375,7 @@ func (p *Persister) GetSessionByToken(ctx context.Context, token string, expand 
 	nid := p.NetworkID(ctx)
 
 	con := p.GetConnection(ctx)
-	if err := con.Where("token = ? AND nid = ?", token, nid).First(&s); err != nil {
+	if err := con.Where("token = ? AND nid = ?", session.HashToken(token), nid).First(&s); err != nil {
 		return nil, sqlcon.HandleError(err)
 	}
 
@@ -392,6 +414,7 @@ func (p *Persister) GetSessionByToken(ctx context.Context, token string, expand 
 func (p *Persister) DeleteSessionByToken(ctx context.Context, token string) (err error) {
 	ctx, span := p.r.Tracer(ctx).Tracer().Start(ctx, "persistence.sql.DeleteSessionByToken")
 	defer otelx.End(span, &err)
+	token = session.HashToken(token)
 
 	//#nosec G201 -- TableName is static
 	count, err := p.GetConnection(ctx).RawQuery(fmt.Sprintf(
@@ -418,6 +441,7 @@ func (p *Persister) DeleteSessionByToken(ctx context.Context, token string) (err
 func (p *Persister) RevokeSessionByToken(ctx context.Context, token string) (revoked session.RevokedSession, err error) {
 	ctx, span := p.r.Tracer(ctx).Tracer().Start(ctx, "persistence.sql.RevokeSessionByToken")
 	defer otelx.End(span, &err)
+	token = session.HashToken(token)
 
 	con := p.GetConnection(ctx)
 	nid := p.NetworkID(ctx)
@@ -451,6 +475,28 @@ SELECT id, identity_id FROM found`
 		return session.RevokedSession{}, sqlcon.HandleError(err)
 	}
 	return session.RevokedSession{ID: dst.ID, IdentityID: dst.IdentityID}, nil
+}
+
+// RotateSessionToken replaces the stored token hash with a fresh token
+// and returns the new plaintext. The previous token stops working
+// immediately.
+func (p *Persister) RotateSessionToken(ctx context.Context, sessionID uuid.UUID) (token string, err error) {
+	ctx, span := p.r.Tracer(ctx).Tracer().Start(ctx, "persistence.sql.RotateSessionToken")
+	defer otelx.End(span, &err)
+
+	token = x.OrySessionToken + randx.MustString(32, randx.AlphaNum)
+	//#nosec G201 -- TableName is static
+	count, err := p.GetConnection(ctx).RawQuery(fmt.Sprintf(
+		"UPDATE %s SET token = ? WHERE id = ? AND nid = ?",
+		session.Session{}.TableName(),
+	), session.HashToken(token), sessionID, p.NetworkID(ctx)).ExecWithCount()
+	if err != nil {
+		return "", sqlcon.HandleError(err)
+	}
+	if count == 0 {
+		return "", errors.WithStack(sqlcon.ErrNoRows())
+	}
+	return token, nil
 }
 
 // RevokeSessionById revokes a given session. Returns sqlcon.ErrNoRows() when

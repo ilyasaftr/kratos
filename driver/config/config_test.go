@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -205,13 +204,11 @@ func TestViperProvider(t *testing.T) {
 				[]byte("session-key-7f8a9b77-1"),
 				[]byte("session-key-7f8a9b77-2"),
 			}, p.SecretsSession(ctx))
-			var cipherExpected [32]byte
-			for k, v := range []byte("secret-thirty-two-character-long") {
-				cipherExpected[k] = v
-			}
-			assert.Equal(t, [][32]byte{
-				cipherExpected,
-			}, p.SecretsCipher(ctx))
+			// The AES-256-GCM key is HKDF-SHA-512-derived from the secret,
+			// never the raw secret bytes.
+			cipherKeys := p.SecretsCipher(ctx)
+			require.Len(t, cipherKeys, 1)
+			assert.NotEqual(t, [32]byte([]byte("secret-thirty-two-character-long")), cipherKeys[0])
 		})
 
 		t.Run("group=methods", func(t *testing.T) {
@@ -388,11 +385,11 @@ func TestViperProvider(t *testing.T) {
 		})
 
 		t.Run("group=hashers", func(t *testing.T) {
-			c := p.HasherArgon2(ctx)
-			assert.Equal(t, &config.Argon2{
-				Memory: 1048576, Iterations: 2, Parallelism: 4,
-				SaltLength: 16, KeyLength: 32, DedicatedMemory: config.Argon2DefaultDedicatedMemory, ExpectedDeviation: config.Argon2DefaultDeviation, ExpectedDuration: config.Argon2DefaultDuration,
-			}, c)
+			assert.Equal(t, "pbkdf2", p.HasherPasswordHashingAlgorithm(ctx))
+			c := p.HasherPbkdf2(ctx)
+			assert.Equal(t, config.Pbkdf2DefaultIterations, c.Iterations)
+			assert.Equal(t, config.Pbkdf2DefaultSaltLength, c.SaltLength)
+			assert.Equal(t, config.Pbkdf2DefaultKeyLength, c.KeyLength)
 		})
 
 		t.Run("group=set_provider_by_json", func(t *testing.T) {
@@ -406,20 +403,17 @@ func TestViperProvider(t *testing.T) {
 	})
 }
 
-func TestBcrypt(t *testing.T) {
+func TestPbkdf2IterationsFloor(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	p := config.MustNew(t, logrusx.New("", ""), &contextx.Default{}, configx.SkipValidation())
 
-	require.NoError(t, p.Set(ctx, config.ViperKeyHasherBcryptCost, 4))
+	require.NoError(t, p.Set(ctx, config.ViperKeyHasherPbkdf2ConfigIterations, 1000))
 	require.NoError(t, p.Set(ctx, "dev", false))
-	assert.EqualValues(t, uint32(12), p.HasherBcrypt(ctx).Cost)
+	assert.Equal(t, config.Pbkdf2DefaultIterations, p.HasherPbkdf2(ctx).Iterations)
 
 	require.NoError(t, p.Set(ctx, "dev", true))
-	assert.EqualValues(t, uint32(4), p.HasherBcrypt(ctx).Cost)
-
-	require.NoError(t, p.Set(ctx, config.ViperKeyHasherBcryptCost, math.MaxInt64)) // too high
-	assert.EqualValues(t, math.MaxUint32, p.HasherBcrypt(ctx).Cost)
+	assert.EqualValues(t, 1000, p.HasherPbkdf2(ctx).Iterations)
 }
 
 func TestProviderBaseURLs(t *testing.T) {
@@ -986,7 +980,10 @@ func TestIdentitySchemaValidation(t *testing.T) {
 			},
 			DSN: "memory",
 			Secrets: map[string][]string{
-				"cipher": {"secret-thirty-two-character-long"},
+				"cipher":     {"secret-thirty-two-character-long"},
+				"cookie":     {"session-key-7f8a9b77-1"},
+				"default":    {"test-default-secret-0123456789-abcdefghijklmnopqrstuvwxyz-0123456789"},
+				"pagination": {"test-pagination-secret-0123456789-abcdefghijklmnopqrstuvwxyz-0123456789"},
 			},
 			Identity: &identity{
 				Schemas: []map[string]string{{"id": "default", "url": "base64://" + base64.StdEncoding.EncodeToString(identityTest)}},
@@ -1607,16 +1604,16 @@ func TestCredentialParameters(t *testing.T) {
 		configx.WithConfigFiles("stub/.kratos.passkey.yaml"))
 	require.NoError(t, err)
 
-	// Default offer: ML-DSA-44 first, classical fallbacks after, no EdDSA.
+	// Default offer: ML-DSA-87 first, ES256/RS256 fallbacks after, no
+	// middle tier (ML-DSA-44/65, ES384) and no EdDSA.
 	for _, params := range [][]protocol.CredentialParameter{
 		conf.PasskeyCredentialParameters(ctx),
 		conf.WebAuthnCredentialParameters(ctx),
 	} {
-		require.Len(t, params, 4)
-		assert.Equal(t, int64(-48), int64(params[0].Algorithm))
-		assert.Equal(t, int64(-35), int64(params[1].Algorithm))
-		assert.Equal(t, int64(-7), int64(params[2].Algorithm))
-		assert.Equal(t, int64(-257), int64(params[3].Algorithm))
+		require.Len(t, params, 3)
+		assert.Equal(t, int64(-50), int64(params[0].Algorithm))
+		assert.Equal(t, int64(-7), int64(params[1].Algorithm))
+		assert.Equal(t, int64(-257), int64(params[2].Algorithm))
 		for _, p := range params {
 			assert.Equal(t, protocol.PublicKeyCredentialType, p.Type)
 		}
@@ -1641,9 +1638,9 @@ func TestCredentialParameters(t *testing.T) {
 	for _, key := range keys {
 		conf, err := config.New(ctx, logrusx.New("", ""), os.Stderr, &contextx.Default{},
 			configx.WithConfigFiles("stub/.kratos.passkey.yaml"),
-			configx.WithValue(key, []int{-7, -48}))
+			configx.WithValue(key, []int{-7, -50}))
 		require.NoError(t, err, key)
-		assert.Equal(t, []int64{-7, -48}, algsOf(paramsFor(conf, key)), key)
+		assert.Equal(t, []int64{-7, -50}, algsOf(paramsFor(conf, key)), key)
 	}
 
 	// Invalid explicit values fail startup for both keys: empty must not
@@ -1655,7 +1652,10 @@ func TestCredentialParameters(t *testing.T) {
 			"unknown":   {9999},
 			"eddsa":     {-8},
 			"duplicate": {-7, -7},
-			"mixed":     {-48, 9999},
+			"mixed":     {-50, 9999},
+			"mldsa44":   {-48},
+			"mldsa65":   {-49},
+			"es384":     {-35},
 		} {
 			_, err := config.New(ctx, logrusx.New("", ""), os.Stderr, &contextx.Default{},
 				configx.WithConfigFiles("stub/.kratos.passkey.yaml"),
@@ -1677,7 +1677,8 @@ func TestCredentialParameters(t *testing.T) {
 			"unknown":   {[]int{9999}, []int64{}},
 			"eddsa":     {[]int{-8}, []int64{}},
 			"duplicate": {[]int{-7, -7}, []int64{-7}},
-			"mixed":     {[]int{-7, 9999, -48, -7, -8}, []int64{-7, -48}},
+			"mixed":     {[]int{-7, 9999, -50, -7, -8}, []int64{-7, -50}},
+			"mldsa44":   {[]int{-48}, []int64{}},
 		} {
 			conf, err := config.New(ctx, logrusx.New("", ""), os.Stderr, &contextx.Default{},
 				configx.WithConfigFiles("stub/.kratos.passkey.yaml"),

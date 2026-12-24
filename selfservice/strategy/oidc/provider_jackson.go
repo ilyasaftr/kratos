@@ -24,6 +24,13 @@ import (
 // issuers for the duration of the migration, then unset it.
 const jacksonTrustedIssuersEnv = "SAML_SP_TRUSTED_ISSUERS"
 
+// CNSA-2.0-aligned profile exception 14 (Ilyasa decision 2026-12-24):
+// SAML via Jackson is disabled with no IdP configured in Klawu. Jackson
+// is an external OIDC shim verifying RS256; XML signature/digest/
+// canonicalization happens inside Jackson and the IdP, classical by
+// third party. If ever enabled, sessions are AAL1 with step-up
+// (TOTP-SHA512 or ML-DSA-87 passkey) for sensitive actions; recovery
+// cannot bypass step-up.
 type ProviderJackson struct {
 	*ProviderGenericOIDC
 }

@@ -29,9 +29,9 @@ export class SettingsPage {
       .getByTestId("node/text/totp_secret_key/text")
       .locator("code")
       .textContent()
-    await expect(totpSecret).toMatch(/^[A-Z2-7]{32}$/)
+    await expect(totpSecret).toMatch(/^[A-Z2-7]{103}$/)
     const totpCode = () => {
-      return new TOTP({ secret: totpSecret }).generate()
+      return new TOTP({ secret: totpSecret, algorithm: "SHA512" }).generate()
     }
     await this.page.fill("input[name=totp_code]", totpCode())
     await this.page.locator("button[name=method][value=totp]").click()

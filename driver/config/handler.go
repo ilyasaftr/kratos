@@ -4,7 +4,7 @@
 package config
 
 import (
-	"crypto/sha256"
+	"crypto/sha512"
 	"fmt"
 	"net/http"
 
@@ -20,7 +20,7 @@ func RegisterConfigHashRoute(c Provider, router *httprouterx.RouterAdmin) {
 			_, _ = fmt.Fprintf(w, "%s", revision)
 		} else {
 			bytes, _ := c.Config().GetProvider(r.Context()).Marshal(json.Parser())
-			_, _ = fmt.Fprintf(w, "%x", sha256.Sum256(bytes))
+			_, _ = fmt.Fprintf(w, "%x", sha512.Sum512(bytes))
 		}
 	})
 }

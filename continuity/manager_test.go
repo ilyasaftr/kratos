@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -119,7 +118,7 @@ func TestManager(t *testing.T) {
 		require.Len(t, res.Cookies(), 1)
 		for _, c := range res.Cookies() {
 			// Change something in the string
-			c.Value = strings.Replace(c.Value, "a", "b", 1)
+			c.Value = c.Value[:len(c.Value)-2] + "AA"
 			req.AddCookie(c)
 		}
 		res, err = testhelpers.NewTestClient(t).Do(req)
