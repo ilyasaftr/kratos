@@ -20,6 +20,8 @@ import (
 	"github.com/pkg/errors"
 	"github.com/urfave/negroni"
 
+	"github.com/ilyasaftr/pop/v6"
+
 	"github.com/ory/herodot"
 	"github.com/ory/kratos/cipher"
 	"github.com/ory/kratos/continuity"
@@ -56,7 +58,6 @@ import (
 	"github.com/ory/kratos/x/transaction"
 	"github.com/ory/kratos/x/webauthnx"
 	"github.com/ory/nosurf"
-	"github.com/ory/pop/v6"
 	"github.com/ory/x/clock"
 	"github.com/ory/x/contextx"
 	"github.com/ory/x/dbal"

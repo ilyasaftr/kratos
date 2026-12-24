@@ -11,8 +11,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/trace/noop"
 
+	"github.com/ilyasaftr/pop/v6"
+
 	"github.com/ory/kratos/persistence/sql/update"
-	"github.com/ory/pop/v6"
 	"github.com/ory/x/dbal"
 )
 

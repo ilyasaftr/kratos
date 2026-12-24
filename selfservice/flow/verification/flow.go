@@ -17,7 +17,7 @@ import (
 
 	"github.com/ory/kratos/x/redir"
 
-	"github.com/ory/pop/v6"
+	"github.com/ilyasaftr/pop/v6"
 
 	"github.com/gofrs/uuid"
 	"github.com/pkg/errors"

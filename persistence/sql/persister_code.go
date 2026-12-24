@@ -14,8 +14,9 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/ilyasaftr/pop/v6"
+
 	"github.com/ory/kratos/selfservice/strategy/code"
-	"github.com/ory/pop/v6"
 	"github.com/ory/x/clock"
 	"github.com/ory/x/otelx"
 	"github.com/ory/x/sqlcon"

@@ -19,6 +19,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/ilyasaftr/pop/v6"
+	"github.com/ilyasaftr/pop/v6/logging"
+
 	continuity "github.com/ory/kratos/continuity/test"
 	"github.com/ory/kratos/corpx"
 	courier "github.com/ory/kratos/courier/test"
@@ -43,8 +46,6 @@ import (
 	link "github.com/ory/kratos/selfservice/strategy/link/test"
 	session "github.com/ory/kratos/session/test"
 	"github.com/ory/kratos/x"
-	"github.com/ory/pop/v6"
-	"github.com/ory/pop/v6/logging"
 	"github.com/ory/x/configx"
 	"github.com/ory/x/dbal"
 	"github.com/ory/x/popx"
