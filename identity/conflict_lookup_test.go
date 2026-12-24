@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ilyasaftr/pop/v6"
+
 	"github.com/ory/x/popx"
 	"github.com/ory/x/sqlcon"
 )

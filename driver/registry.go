@@ -12,6 +12,7 @@ import (
 	"github.com/ory/x/httpx"
 
 	"github.com/ilyasaftr/pop/v6"
+
 	"github.com/ory/kratos/cipher"
 	"github.com/ory/kratos/continuity"
 	"github.com/ory/kratos/courier"

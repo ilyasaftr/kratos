@@ -25,6 +25,7 @@ import (
 	"github.com/ory/x/sqlxx"
 
 	"github.com/ilyasaftr/pop/v6"
+
 	"github.com/ory/kratos/courier"
 	"github.com/ory/kratos/driver"
 	"github.com/ory/kratos/driver/config"

@@ -21,6 +21,7 @@ import (
 
 	"github.com/ilyasaftr/pop/v6"
 	"github.com/ilyasaftr/pop/v6/logging"
+
 	continuity "github.com/ory/kratos/continuity/test"
 	"github.com/ory/kratos/corpx"
 	courier "github.com/ory/kratos/courier/test"
