@@ -195,8 +195,8 @@ func TestPasskeyMLDSAAndFallback(t *testing.T) {
 			priv, err := ecdsa.GenerateKey(tc.curve, rand.Reader)
 			require.NoError(t, err)
 			x, y := make([]byte, tc.size), make([]byte, tc.size)
-			priv.PublicKey.X.FillBytes(x)
-			priv.PublicKey.Y.FillBytes(y)
+			priv.X.FillBytes(x)
+			priv.Y.FillBytes(y)
 			coseKey, err := cbor.Marshal(map[int64]any{1: 2, 3: tc.alg, -1: tc.crv, -2: x, -3: y})
 			require.NoError(t, err)
 			u := &virtualUser{}
