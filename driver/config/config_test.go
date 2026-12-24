@@ -1604,16 +1604,16 @@ func TestCredentialParameters(t *testing.T) {
 		configx.WithConfigFiles("stub/.kratos.passkey.yaml"))
 	require.NoError(t, err)
 
-	// Default offer: ML-DSA-87 first, ES256/RS256 fallbacks after, no
-	// middle tier (ML-DSA-44/65, ES384) and no EdDSA.
+	// Default offer: full descending ladder ML-DSA-87/65/44, ES512,
+	// ES384, EdDSA, ES256, RS256.
 	for _, params := range [][]protocol.CredentialParameter{
 		conf.PasskeyCredentialParameters(ctx),
 		conf.WebAuthnCredentialParameters(ctx),
 	} {
-		require.Len(t, params, 3)
-		assert.Equal(t, int64(-50), int64(params[0].Algorithm))
-		assert.Equal(t, int64(-7), int64(params[1].Algorithm))
-		assert.Equal(t, int64(-257), int64(params[2].Algorithm))
+		require.Len(t, params, 8)
+		for i, want := range []int64{-50, -49, -48, -36, -35, -8, -7, -257} {
+			assert.Equal(t, want, int64(params[i].Algorithm))
+		}
 		for _, p := range params {
 			assert.Equal(t, protocol.PublicKeyCredentialType, p.Type)
 		}
@@ -1644,18 +1644,15 @@ func TestCredentialParameters(t *testing.T) {
 	}
 
 	// Invalid explicit values fail startup for both keys: empty must not
-	// silently default, unknown and omitted (EdDSA) algorithms must not be
+	// silently default, unknown or unoffered algorithms must not be
 	// offered, and duplicates are rejected.
 	for _, key := range keys {
 		for name, value := range map[string][]int{
 			"empty":     {},
 			"unknown":   {9999},
-			"eddsa":     {-8},
+			"ps256":     {-37},
 			"duplicate": {-7, -7},
 			"mixed":     {-50, 9999},
-			"mldsa44":   {-48},
-			"mldsa65":   {-49},
-			"es384":     {-35},
 		} {
 			_, err := config.New(ctx, logrusx.New("", ""), os.Stderr, &contextx.Default{},
 				configx.WithConfigFiles("stub/.kratos.passkey.yaml"),
@@ -1675,10 +1672,10 @@ func TestCredentialParameters(t *testing.T) {
 		}{
 			"empty":     {[]int{}, []int64{}},
 			"unknown":   {[]int{9999}, []int64{}},
-			"eddsa":     {[]int{-8}, []int64{}},
+			"ps256":     {[]int{-37}, []int64{}},
 			"duplicate": {[]int{-7, -7}, []int64{-7}},
-			"mixed":     {[]int{-7, 9999, -50, -7, -8}, []int64{-7, -50}},
-			"mldsa44":   {[]int{-48}, []int64{}},
+			"mixed":     {[]int{-7, 9999, -50, -7, -8}, []int64{-7, -50, -8}},
+			"ladder":    {[]int{-49, -36}, []int64{-49, -36}},
 		} {
 			conf, err := config.New(ctx, logrusx.New("", ""), os.Stderr, &contextx.Default{},
 				configx.WithConfigFiles("stub/.kratos.passkey.yaml"),

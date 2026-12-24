@@ -1826,11 +1826,11 @@
                     "credential_parameters": {
                       "type": "array",
                       "title": "Credential Parameters",
-                      "description": "COSE algorithm identifiers offered during registration, in preference order. Defaults to ML-DSA-87 (-50), ES256 (-7), RS256 (-257).",
+                      "description": "COSE algorithm identifiers offered during registration, in preference order. Defaults to ML-DSA-87 (-50), ML-DSA-65 (-49), ML-DSA-44 (-48), ES512 (-36), ES384 (-35), EdDSA (-8), ES256 (-7), RS256 (-257).",
                       "minItems": 1,
                       "uniqueItems": true,
-                      "items": { "type": "integer", "enum": [-50, -7, -257] },
-                      "default": [-50, -7, -257]
+                      "items": { "type": "integer", "enum": [-50, -49, -48, -36, -35, -8, -7, -257] },
+                      "default": [-50, -49, -48, -36, -35, -8, -7, -257]
                     },
                     "passwordless": {
                       "type": "boolean",
@@ -2028,11 +2028,11 @@
                     "credential_parameters": {
                       "type": "array",
                       "title": "Credential Parameters",
-                      "description": "COSE algorithm identifiers offered during registration, in preference order. Defaults to ML-DSA-87 (-50), ES256 (-7), RS256 (-257).",
+                      "description": "COSE algorithm identifiers offered during registration, in preference order. Defaults to ML-DSA-87 (-50), ML-DSA-65 (-49), ML-DSA-44 (-48), ES512 (-36), ES384 (-35), EdDSA (-8), ES256 (-7), RS256 (-257).",
                       "minItems": 1,
                       "uniqueItems": true,
-                      "items": { "type": "integer", "enum": [-50, -7, -257] },
-                      "default": [-50, -7, -257]
+                      "items": { "type": "integer", "enum": [-50, -49, -48, -36, -35, -8, -7, -257] },
+                      "default": [-50, -49, -48, -36, -35, -8, -7, -257]
                     },
                     "timeouts": {
                       "type": "object",

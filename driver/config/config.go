@@ -1566,14 +1566,33 @@ func (p *Config) PasswordPolicyConfig(ctx context.Context) *PasswordPolicy {
 }
 
 // DefaultCredentialParameters is the registration algorithm offer order:
-// ML-DSA-87 (-50) first (CNSA-2.0-aligned future-first), then the
-// global-standard fallbacks ES256 (-7) and RS256 (-257) for native platform
-// passkeys (Apple, Google, Samsung, Windows Hello) which do not support
-// ML-DSA yet. Middle tiers (ML-DSA-44/65), ES384 and EdDSA are never
-// offered. Login-time acceptance of stored credentials uses exactly the
-// same set (IsAllowedCredentialAlgorithm).
+// a full descending ladder ML-DSA-87 (-50), ML-DSA-65 (-49), ML-DSA-44
+// (-48), ES512 (-36), ES384 (-35), EdDSA (-8), ES256 (-7), RS256 (-257).
+// Passkey
+// creation is controlled by the user's authenticator, not Klawu, and
+// providers support different tiers today (1Password/KeePassDX create
+// ML-DSA-87, Dashlane tops out at ML-DSA-65 plus ES384, Google/Bitwarden
+// plan ML-DSA-44/65, Apple/Google/Samsung are ES256 only, Windows Hello
+// TPM needs RS256), so each user registers the strongest algorithm their
+// client supports instead of dropping to a classical credential while a
+// post-quantum one was available. All ML-DSA tiers rank above all
+// classical tiers: a long-lived credential must resist forge-later
+// quantum attack, which breaks ES512/ES384/ES256/RS256 completely.
+// EdDSA (-8, Ed25519) sits above ES256: security keys offer it and it is
+// the FIDO broad-support algorithm, even though OWASP deprecates it with
+// P-256 long-term.
+// This ladder is scoped to user-controlled authenticators; surfaces
+// Klawu controls both ends stay ML-DSA-87 only. Login-time acceptance of
+// stored credentials uses exactly the same set
+// (IsAllowedCredentialAlgorithm), and the algorithm is recorded per
+// credential so a later refresh can offer stronger tiers only.
 var DefaultCredentialParameters = []webauthncose.COSEAlgorithmIdentifier{
 	webauthncose.AlgMLDSA87,
+	webauthncose.AlgMLDSA65,
+	webauthncose.AlgMLDSA44,
+	webauthncose.AlgES512,
+	webauthncose.AlgES384,
+	webauthncose.AlgEdDSA,
 	webauthncose.AlgES256,
 	webauthncose.AlgRS256,
 }
@@ -1612,7 +1631,7 @@ func (p *Config) validateCredentialParameters(ctx context.Context) error {
 		for _, a := range configured {
 			alg := webauthncose.COSEAlgorithmIdentifier(a)
 			if !isSupportedCredentialParameter(alg) {
-				return errors.Errorf("invalid %s: unsupported credential algorithm %d (supported: -50, -7, -257)", key, a)
+				return errors.Errorf("invalid %s: unsupported credential algorithm %d (supported: -50, -49, -48, -36, -35, -8, -7, -257)", key, a)
 			}
 			if seen[alg] {
 				return errors.Errorf("invalid %s: duplicate credential algorithm %d", key, a)
@@ -1647,7 +1666,7 @@ func (p *Config) credentialParameters(ctx context.Context, key string) []protoco
 		// An explicitly configured list is authoritative, including an
 		// empty one: filter to supported algorithms and drop duplicates
 		// so a value that slipped past validation can never offer an
-		// unknown, omitted (EdDSA), or repeated algorithm. If nothing
+		// unknown, unoffered, or repeated algorithm. If nothing
 		// supported remains, offer nothing and registration fails closed.
 		algs = make([]webauthncose.COSEAlgorithmIdentifier, 0, len(configured))
 		seen := make(map[webauthncose.COSEAlgorithmIdentifier]bool, len(configured))
