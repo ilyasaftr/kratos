@@ -3312,6 +3312,12 @@
           "title": "Reject cross-origin WebAuthn and passkey ceremonies",
           "description": "If true (the default), WebAuthn and passkey ceremonies whose clientDataJSON carries `crossOrigin: true` (an embedded, cross-origin context) are rejected. Set to false only to explicitly allow cross-origin ceremonies, for example when the login UI is embedded in a cross-origin iframe. The default is true so that cross-origin ceremonies stay rejected unless an operator opts in to allowing them.",
           "default": true
+        },
+        "oidc_server_issued_id_token_nonce": {
+          "type": "boolean",
+          "title": "Require server-issued ID token nonces on native flows",
+          "description": "If enabled, native (API) login and registration flow creation responses include a server-issued id_token_nonce. The client must pass that nonce to the OpenID Connect provider when requesting an ID token, and a submitted ID token is only accepted if its nonce claim matches the nonce issued for that flow, exactly once. Browser flows are unaffected. Only enable this once native clients send the server-issued nonce to the provider; clients that still generate their own nonce will be rejected.",
+          "default": false
         }
       },
       "additionalProperties": false

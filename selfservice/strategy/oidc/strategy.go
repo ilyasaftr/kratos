@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/subtle"
+	"encoding/base64"
 	"encoding/json"
 	"maps"
 	"net/http"
@@ -30,6 +32,7 @@ import (
 	"github.com/ory/kratos/driver/config"
 	oidcv1 "github.com/ory/kratos/gen/oidc/v1"
 	"github.com/ory/kratos/identity"
+	"github.com/ory/kratos/persistence"
 	"github.com/ory/kratos/schema"
 	"github.com/ory/kratos/selfservice/errorx"
 	"github.com/ory/kratos/selfservice/flow"
@@ -54,6 +57,7 @@ import (
 	"github.com/ory/x/otelx"
 	"github.com/ory/x/otelx/semconv"
 	"github.com/ory/x/reqlog"
+	"github.com/ory/x/sqlcon"
 	"github.com/ory/x/sqlxx"
 	"github.com/ory/x/urlx"
 )
@@ -95,6 +99,8 @@ type Dependencies interface {
 	session.ManagementProvider
 	session.HandlerProvider
 	sessiontokenexchange.PersistenceProvider
+
+	persistence.UsedNoncePersistenceProvider
 
 	login.HookExecutorProvider
 	login.FlowPersistenceProvider
@@ -867,7 +873,21 @@ func (s *Strategy) CompletedAuthenticationMethod(context.Context) session.Authen
 	}
 }
 
-func (s *Strategy) ProcessIDToken(r *http.Request, provider Provider, idToken, idTokenNonce string) (*Claims, error) {
+// idTokenNonceFlow is the part of a login or registration flow that
+// server-issued ID token nonce enforcement needs: the hash issued at
+// flow creation (empty for browser flows and when the feature flag was
+// off at creation) and the flow expiry bounding the replay window.
+type idTokenNonceFlow interface {
+	GetIDTokenNonceHash() string
+	GetExpiresAt() time.Time
+}
+
+// usedNonceLeeway extends the replay window past the later of the flow
+// expiry and the ID token expiry, covering clock skew between the
+// provider and this server.
+const usedNonceLeeway = 5 * time.Minute
+
+func (s *Strategy) ProcessIDToken(r *http.Request, provider Provider, idToken, idTokenNonce string, f idTokenNonceFlow) (*Claims, error) {
 	verifier, ok := provider.(IDTokenVerifier)
 	if !ok {
 		return nil, oidcerr.Wrap(oidcerr.StepIDTokenVerify, errors.WithStack(herodot.ErrUpstreamError().WithReasonf("The provider %s does not support id_token verification", provider.Config().Provider)))
@@ -881,6 +901,35 @@ func (s *Strategy) ProcessIDToken(r *http.Request, provider Provider, idToken, i
 
 	if err := claims.Validate(); err != nil {
 		return nil, oidcerr.Wrap(oidcerr.StepIDTokenVerify, errors.WithStack(herodot.ErrForbidden().WithReasonf("The id_token claims were invalid").WithWrap(err)))
+	}
+
+	// Server-issued nonce enforcement: when the feature flag is on and
+	// this flow was issued a nonce at creation, the ID token nonce claim
+	// must match the hash stored on the flow. The client-submitted
+	// id_token_nonce is not trusted in this mode, and providers that may
+	// skip nonce validation in legacy mode (Google) may not skip it
+	// here. The nonce is recorded in used_nonces so the same token
+	// cannot be replayed. Flows without a stored hash (browser flows,
+	// flows created before the flag was enabled) and flag-off requests
+	// keep the legacy client-nonce behavior below, unchanged.
+	if s.d.Config().OIDCServerIssuedIDTokenNonce(r.Context()) && f != nil && f.GetIDTokenNonceHash() != "" {
+		if claims.Nonce == "" {
+			return nil, oidcerr.Wrap(oidcerr.StepIDTokenVerify, errors.WithStack(herodot.ErrUpstreamError().WithReasonf("No nonce was included in the id_token but a server-issued nonce is required")))
+		}
+		if subtle.ConstantTimeCompare([]byte(flow.HashIDTokenNonce(claims.Nonce)), []byte(f.GetIDTokenNonceHash())) != 1 {
+			return nil, oidcerr.Wrap(oidcerr.StepIDTokenVerify, errors.WithStack(herodot.ErrUpstreamError().WithReasonf("The nonce from the id_token does not match the server-issued nonce for this flow")))
+		}
+		err := s.d.UsedNoncePersister().CreateUsedNonce(r.Context(), &persistence.UsedNonce{
+			NonceHash:  f.GetIDTokenNonceHash(),
+			ProviderID: provider.Config().ID,
+			ExpiresAt:  usedNonceExpiry(claims, idToken, f),
+		})
+		if errors.Is(err, sqlcon.ErrUniqueViolation()) {
+			return nil, oidcerr.Wrap(oidcerr.StepIDTokenVerify, errors.WithStack(herodot.ErrUpstreamError().WithReasonf("The nonce from the id_token has already been used")))
+		} else if err != nil {
+			return nil, oidcerr.Wrap(oidcerr.StepIDTokenVerify, errors.WithStack(herodot.ErrInternalServerError().WithReasonf("Unable to record the used id_token nonce").WithWrap(err)))
+		}
+		return claims, nil
 	}
 
 	// First check if the JWT contains the nonce claim.
@@ -903,6 +952,54 @@ func (s *Strategy) ProcessIDToken(r *http.Request, provider Provider, idToken, i
 	// Nonce checking was successful
 
 	return claims, nil
+}
+
+// usedNonceExpiry bounds how long a redeemed nonce stays in
+// used_nonces: the later of the flow expiry and the ID token expiry,
+// plus leeway. Without a token expiry it falls back to the flow expiry
+// plus an hour.
+func usedNonceExpiry(claims *Claims, idToken string, f idTokenNonceFlow) time.Time {
+	flowExpiry := f.GetExpiresAt()
+	tokenExpiry, ok := idTokenExpiry(claims, idToken)
+	if !ok {
+		return flowExpiry.Add(time.Hour)
+	}
+	if tokenExpiry.After(flowExpiry) {
+		return tokenExpiry.Add(usedNonceLeeway)
+	}
+	return flowExpiry.Add(usedNonceLeeway)
+}
+
+// idTokenExpiry reads the exp claim of an already-verified ID token,
+// from the raw claims when the verifier populated them, else from the
+// JWT payload. The token signature was verified before this is called,
+// so decoding the payload here does not need re-verification.
+func idTokenExpiry(claims *Claims, idToken string) (time.Time, bool) {
+	if claims != nil && claims.RawClaims != nil {
+		switch exp := claims.RawClaims["exp"].(type) {
+		case float64:
+			return time.Unix(int64(exp), 0), true
+		case json.Number:
+			if v, err := exp.Int64(); err == nil {
+				return time.Unix(v, 0), true
+			}
+		}
+	}
+	parts := strings.Split(idToken, ".")
+	if len(parts) != 3 {
+		return time.Time{}, false
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return time.Time{}, false
+	}
+	var registered struct {
+		ExpiresAt int64 `json:"exp"`
+	}
+	if err := json.Unmarshal(payload, &registered); err != nil || registered.ExpiresAt == 0 {
+		return time.Time{}, false
+	}
+	return time.Unix(registered.ExpiresAt, 0), true
 }
 
 func (s *Strategy) linkCredentials(ctx context.Context, i *identity.Identity, tokens *identity.CredentialsOIDCEncryptedTokens, provider, subject, organization string) (err error) {

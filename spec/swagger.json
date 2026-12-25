@@ -5843,6 +5843,10 @@
           "type": "string",
           "format": "uuid"
         },
+        "id_token_nonce": {
+          "description": "IDTokenNonce is the server-issued nonce the client must pass to the\nOpenID Connect provider when requesting an ID token. This is only\nset if the flow is of type \"api\", only when\nfeature_flags.oidc_server_issued_id_token_nonce is enabled, and\nonly on creating the login flow. Fetching the flow does not return\nit again.",
+          "type": "string"
+        },
         "identity_schema": {
           "description": "IdentitySchema optionally holds the ID of the identity schema that is used\nfor this flow. This value can be set by the user when creating the flow and\nshould be retained when the flow is saved or converted to another flow.",
           "type": "string"
@@ -6430,6 +6434,10 @@
           "description": "ID represents the flow's unique ID. When performing the registration flow, this\nrepresents the id in the registration ui's query parameter: http://\u003cselfservice.flows.registration.ui_url\u003e/?flow=\u003cid\u003e",
           "type": "string",
           "format": "uuid"
+        },
+        "id_token_nonce": {
+          "description": "IDTokenNonce is the server-issued nonce the client must pass to the\nOpenID Connect provider when requesting an ID token. This is only\nset if the flow is of type \"api\", only when\nfeature_flags.oidc_server_issued_id_token_nonce is enabled, and\nonly on creating the registration flow. Fetching the flow does not return\nit again.",
+          "type": "string"
         },
         "identity_schema": {
           "description": "IdentitySchema optionally holds the ID of the identity schema that is used\nfor this flow. This value can be set by the user when creating the flow and\nshould be retained when the flow is saved or converted to another flow.",

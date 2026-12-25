@@ -113,6 +113,7 @@ const (
 	ViperKeyLegacyAllowInsecureOrigins                       = "feature_flags.legacy_allow_insecure_origins"
 	ViperKeyRefreshLoginChooseAddress                        = "feature_flags.refresh_login_choose_address"
 	ViperKeyFeatureFlagWebAuthnRejectCrossOrigin             = "feature_flags.webauthn_reject_cross_origin"
+	ViperKeyOIDCServerIssuedIDTokenNonce                     = "feature_flags.oidc_server_issued_id_token_nonce"
 	ViperKeySessionRefreshMinTimeLeft                        = "session.earliest_possible_extend"
 	ViperKeyCookieSameSite                                   = "cookies.same_site"
 	ViperKeyCookieDomain                                     = "cookies.domain"
@@ -1556,6 +1557,16 @@ func (p *Config) PasskeyAAL2(ctx context.Context) string {
 		return PasskeyAAL2IfUserVerified
 	}
 	return PasskeyAAL2Never
+}
+
+// OIDCServerIssuedIDTokenNonce enables server-issued ID token nonces for
+// native (API) login and registration flows: the flow creation response
+// carries an id_token_nonce the client must pass to the provider, and a
+// submitted ID token is only accepted if its nonce claim matches the
+// hash stored on the flow, exactly once. Default false; only enable
+// once native clients send the server-issued nonce to the provider.
+func (p *Config) OIDCServerIssuedIDTokenNonce(ctx context.Context) bool {
+	return p.GetProvider(ctx).Bool(ViperKeyOIDCServerIssuedIDTokenNonce)
 }
 
 func (p *Config) SessionRefreshMinTimeLeft(ctx context.Context) time.Duration {

@@ -834,6 +834,10 @@ func (m *RegistryDefault) PendingTraitsChangePersister() identity.PendingTraitsC
 	return m.Persister()
 }
 
+func (m *RegistryDefault) UsedNoncePersister() persistence.UsedNoncePersister {
+	return m.Persister()
+}
+
 func (m *RegistryDefault) TransactionalPersisterProvider() transaction.Persister {
 	return m.persister
 }
