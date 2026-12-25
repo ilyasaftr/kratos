@@ -364,7 +364,12 @@ type WebhookInterruptError struct {
 }
 
 func (e *WebhookInterruptError) Error() string {
-	return (&ValidationListError{Validations: e.Validations}).Error()
+	return (&ValidationListError{Validations: e.Validations}).Error() + ": " + e.Reason()
+}
+// Unwrap exposes the embedded validations as a ValidationListError so
+// existing errors.As consumers (flow UI containers) keep rendering messages.
+func (e *WebhookInterruptError) Unwrap() error {
+	return &ValidationListError{Validations: e.Validations}
 }
 func (e *WebhookInterruptError) StatusCode() int { return http.StatusBadRequest }
 func (e *WebhookInterruptError) ID() string      { return text.ErrIDWebhookFlowInterrupted }
