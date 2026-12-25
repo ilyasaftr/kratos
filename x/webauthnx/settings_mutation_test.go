@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -177,5 +178,73 @@ func TestRemoveCredentialMutation(t *testing.T) {
 
 		_, err = remove(passkeyA.ID, 1, false)([]byte("{}"))
 		requireBadRequest(err, "not set up")
+	})
+}
+
+func TestAddCredentialMutationCaps(t *testing.T) {
+	t.Parallel()
+
+	many := func(n int) []identity.CredentialWebAuthn {
+		creds := make([]identity.CredentialWebAuthn, n)
+		for i := range creds {
+			creds[i] = identity.CredentialWebAuthn{
+				ID:         []byte(fmt.Sprintf("cred-%d", i)),
+				UserHandle: []byte(fmt.Sprintf("handle-%d", i)),
+			}
+		}
+		return creds
+	}
+	newCred := identity.CredentialWebAuthn{ID: []byte("cred-new"), UserHandle: []byte("handle-new")}
+
+	t.Run("case=32nd credential is accepted", func(t *testing.T) {
+		t.Parallel()
+		out, err := webauthnx.AddCredentialMutation(newCred, "#/register")(configWith(t, many(identity.MaxWebAuthnCredentialsPerType-1)...))
+		require.NoError(t, err)
+		assert.Len(t, decode(t, out).Credentials, identity.MaxWebAuthnCredentialsPerType)
+	})
+
+	t.Run("case=33rd credential is rejected inside the lock", func(t *testing.T) {
+		t.Parallel()
+		out, err := webauthnx.AddCredentialMutation(newCred, "#/register")(configWith(t, many(identity.MaxWebAuthnCredentialsPerType)...))
+		require.Error(t, err)
+		assert.Nil(t, out)
+		assert.Contains(t, err.Error(), "maximum number")
+	})
+
+	t.Run("case=display name over 128 runes is rejected", func(t *testing.T) {
+		t.Parallel()
+		cred := newCred
+		cred.DisplayName = strings.Repeat("é", identity.MaxCredentialDisplayNameRunes+1)
+		out, err := webauthnx.AddCredentialMutation(cred, "#/register")([]byte("{}"))
+		require.Error(t, err)
+		assert.Nil(t, out)
+		assert.Contains(t, err.Error(), "display name")
+
+		cred.DisplayName = strings.Repeat("é", identity.MaxCredentialDisplayNameRunes)
+		out, err = webauthnx.AddCredentialMutation(cred, "#/register")([]byte("{}"))
+		require.NoError(t, err)
+		assert.Len(t, decode(t, out).Credentials, 1)
+	})
+
+	t.Run("case=oversize stored credential is rejected", func(t *testing.T) {
+		t.Parallel()
+		cred := newCred
+		cred.PublicKey = make([]byte, identity.MaxStoredCredentialJSONBytes)
+		out, err := webauthnx.AddCredentialMutation(cred, "#/register")([]byte("{}"))
+		require.Error(t, err)
+		assert.Nil(t, out)
+		assert.Contains(t, err.Error(), "at most")
+	})
+
+	t.Run("case=legacy over-cap credentials stay removable", func(t *testing.T) {
+		t.Parallel()
+		overCap := many(identity.MaxWebAuthnCredentialsPerType + 1)
+		overCap[0].DisplayName = strings.Repeat("a", identity.MaxCredentialDisplayNameRunes+1)
+		overCap[0].PublicKey = make([]byte, identity.MaxStoredCredentialJSONBytes)
+		out, err := webauthnx.RemoveCredentialMutation(
+			fmt.Sprintf("%x", overCap[0].ID), 1, false, "not set up", "does not exist",
+		)(configWith(t, overCap...))
+		require.NoError(t, err, "removal must not enforce caps")
+		assert.Len(t, decode(t, out).Credentials, identity.MaxWebAuthnCredentialsPerType)
 	})
 }

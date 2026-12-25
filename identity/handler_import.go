@@ -80,12 +80,23 @@ func (h *Handler) importCredentials(ctx context.Context, i *Identity, creds *Ide
 // import has to supply it per credential, or the stored credential could
 // never authenticate. Reject the import early instead of silently storing a
 // broken credential.
+//
+// It also enforces the credential caps (count per credential type, display
+// name, stored size) on the set it is given. Callers validate both the
+// imported set and the merged result, so an import cannot push an identity
+// past the caps by merging with existing credentials. Attestation-bearing
+// imports whose stored JSON exceeds the size cap are rejected; strip the
+// attestation object before importing such credentials.
 func validateImportedWebAuthnCredentials(credentials CredentialsWebAuthn) error {
 	config := &CredentialsWebAuthnConfig{Credentials: credentials}
 	if err := config.ValidateUserHandles(); err != nil {
 		return errors.WithStack(herodot.ErrBadRequest().WithWrap(err).WithReasonf(
 			"Each imported credential requires a valid user_handle (1-64 bytes) "+
 				"matching the WebAuthn user handle stored on the authenticator: %s", err))
+	}
+	if err := config.ValidateCredentialCaps(); err != nil {
+		return errors.WithStack(herodot.ErrBadRequest().WithWrap(err).WithReasonf(
+			"Imported credentials exceed the credential limits: %s", err))
 	}
 	return nil
 }

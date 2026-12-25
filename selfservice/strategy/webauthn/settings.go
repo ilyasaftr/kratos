@@ -227,6 +227,12 @@ func (s *Strategy) updateContextWithReloadedIdentity(ctx context.Context, ctxUpd
 }
 
 func (s *Strategy) continueSettingsFlowAdd(ctx context.Context, ctxUpdate *settings.UpdateContext, p updateSettingsFlowWithWebAuthnMethod) error {
+	// Server-side display name cap; the settings schema also carries
+	// maxLength 128 and AddCredentialMutation enforces the caps in-lock.
+	if err := identity.ValidateCredentialDisplayName(p.RegisterDisplayName); err != nil {
+		return errors.WithStack(herodot.ErrBadRequest().WithReasonf("%s", err))
+	}
+
 	webAuthnSession := gjson.GetBytes(ctxUpdate.Flow.InternalContext, flow.PrefixInternalContextKey(s.ID(), InternalContextKeySessionData))
 	if !webAuthnSession.IsObject() {
 		return errors.WithStack(herodot.ErrInternalServerError().WithReasonf("Expected WebAuthN in internal context to be an object."))
