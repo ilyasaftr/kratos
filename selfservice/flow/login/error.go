@@ -4,6 +4,7 @@
 package login
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -69,6 +70,7 @@ type (
 
 		FlowPersistenceProvider
 		HandlerProvider
+		HooksProvider
 	}
 
 	ErrorHandlerProvider interface{ LoginFlowErrorHandler() *ErrorHandler }
@@ -101,7 +103,46 @@ func (s *ErrorHandler) PrepareReplacementForExpiredFlow(w http.ResponseWriter, r
 	return errExpired.WithFlow(newFlow), nil
 }
 
+// dispatchFailureHooks fires the configured login failure hooks in the
+// background. Only credential-submission failures dispatch (ct != ""):
+// flow-creation errors, already-logged-in and AAL gating are not login
+// failures. Disabled-identity failures do dispatch, as they arrive here
+// with a credentials type. Hook errors are logged, never surfaced.
+func (s *ErrorHandler) dispatchFailureHooks(w http.ResponseWriter, r *http.Request, f *Flow, ct identity.CredentialsType, failure error) {
+	if ct == "" || f == nil {
+		return
+	}
+	if expired := new(flow.ExpiredError); errors.As(failure, &expired) {
+		return // replacement-flow handling decides; not a credential failure
+	}
+	// Clone synchronously: WriteFlowError mutates the flow (UI messages)
+	// while the hooks run in the background.
+	raw, err := json.Marshal(f)
+	if err != nil {
+		s.d.Logger().WithError(err).WithRequest(r).Error("Unable to clone login flow for failure hooks.")
+		return
+	}
+	clone := new(Flow)
+	if err := json.Unmarshal(raw, clone); err != nil {
+		s.d.Logger().WithError(err).WithRequest(r).Error("Unable to clone login flow for failure hooks.")
+		return
+	}
+	hooks, err := s.d.FailureLoginHooks(r.Context())
+	if err != nil {
+		s.d.Logger().WithError(err).WithRequest(r).Error("Unable to load login failure hooks.")
+		return
+	}
+	for _, h := range hooks {
+		go func(h FailureHookExecutor) {
+			if err := h.ExecuteLoginFailureHook(w, r, clone, ct, failure); err != nil {
+				s.d.Logger().WithError(err).WithRequest(r).Error("Login failure hook failed.")
+			}
+		}(h)
+	}
+}
+
 func (s *ErrorHandler) WriteFlowError(w http.ResponseWriter, r *http.Request, f *Flow, ct identity.CredentialsType, group node.UiNodeGroup, err error) {
+	s.dispatchFailureHooks(w, r, f, ct, err)
 	ctx, span := s.d.Tracer(r.Context()).Tracer().Start(r.Context(), "selfservice.flow.login.ErrorHandler.WriteFlowError",
 		trace.WithAttributes(attribute.String("error", err.Error())))
 	r = r.WithContext(ctx)

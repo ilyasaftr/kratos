@@ -26,9 +26,9 @@ var (
 	_ registration.PostHookPostPersistExecutor = new(Error)
 	_ registration.PreHookExecutor             = new(Error)
 
-	_ login.PreHookExecutor  = new(Error)
-	_ login.PostHookExecutor = new(Error)
-	_ login.PreHookExecutor  = new(Error)
+	_ login.PreHookExecutor     = new(Error)
+	_ login.PostHookExecutor    = new(Error)
+	_ login.FailureHookExecutor = new(Error)
 
 	_ settings.PostHookPostPersistExecutor = new(Error)
 	_ settings.PostHookPrePersistExecutor  = new(Error)
@@ -70,6 +70,10 @@ func (e Error) ExecuteLoginPostHook(w http.ResponseWriter, r *http.Request, g no
 
 func (e Error) ExecuteLoginPreHook(w http.ResponseWriter, r *http.Request, a *login.Flow) error {
 	return e.err("ExecuteLoginPreHook", login.ErrHookAbortFlow)
+}
+
+func (e Error) ExecuteLoginFailureHook(w http.ResponseWriter, r *http.Request, a *login.Flow, ct identity.CredentialsType, failure error) error {
+	return e.err("ExecuteLoginFailureHook", login.ErrHookAbortFlow)
 }
 
 func (e Error) ExecuteRegistrationPreHook(w http.ResponseWriter, r *http.Request, a *registration.Flow) error {

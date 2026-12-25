@@ -41,9 +41,17 @@ type (
 		ExecuteLoginPostHook(w http.ResponseWriter, r *http.Request, g node.UiNodeGroup, a *Flow, s *session.Session) error
 	}
 
+	// FailureHookExecutor runs in the background after a failed login
+	// submission. It cannot alter the response; it exists to feed
+	// fraud/risk pipelines a signal per failure.
+	FailureHookExecutor interface {
+		ExecuteLoginFailureHook(w http.ResponseWriter, r *http.Request, a *Flow, ct identity.CredentialsType, failure error) error
+	}
+
 	HooksProvider interface {
 		PreLoginHooks(ctx context.Context) ([]PreHookExecutor, error)
 		PostLoginHooks(ctx context.Context, credentialsType identity.CredentialsType) ([]PostHookExecutor, error)
+		FailureLoginHooks(ctx context.Context) ([]FailureHookExecutor, error)
 	}
 )
 

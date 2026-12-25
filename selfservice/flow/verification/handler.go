@@ -219,7 +219,7 @@ func (h *Handler) createBrowserVerificationFlow(w http.ResponseWriter, r *http.R
 
 	req, err := h.NewVerificationFlow(w, r, flow.TypeBrowser)
 	if err != nil {
-		h.d.Writer().WriteError(w, r, err)
+		h.d.SelfServiceErrorManager().Forward(r.Context(), w, r, err)
 		return
 	}
 
