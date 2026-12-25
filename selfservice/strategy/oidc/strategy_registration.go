@@ -212,7 +212,7 @@ func (s *Strategy) Register(w http.ResponseWriter, r *http.Request, f *registrat
 	}
 
 	if p.IDToken != "" {
-		claims, err := s.ProcessIDToken(r, provider, p.IDToken, p.IDTokenNonce)
+		claims, err := s.ProcessIDToken(r, provider, p.IDToken, p.IDTokenNonce, f)
 		if err != nil {
 			return s.HandleError(ctx, w, r, f, pid, nil, err)
 		}
@@ -318,6 +318,15 @@ func (s *Strategy) registrationToLogin(ctx context.Context, w http.ResponseWrite
 	lf.Active = s.ID()
 	lf.OrganizationID = rf.OrganizationID
 	lf.IdentitySchema = rf.IdentitySchema
+	// Carry the server-issued nonce hash over the conversion, mirroring
+	// the login-to-registration conversion: the client was issued the
+	// nonce for the registration flow, and the fresh plaintext nonce
+	// NewFlow issued for this login flow is never returned to it.
+	lf.IDTokenNonceHash = rf.IDTokenNonceHash
+	lf.IDTokenNonce = ""
+	if err := s.d.LoginFlowPersister().UpdateLoginFlow(ctx, lf); err != nil {
+		return nil, err
+	}
 
 	return lf, nil
 }

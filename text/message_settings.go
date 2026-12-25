@@ -225,3 +225,11 @@ func NewInfoSelfServiceSettingsManagedByOrganization() *Message {
 		Type: Info,
 	}
 }
+
+func NewInfoSelfServiceSettingsAAL2EnrollmentRequired() *Message {
+	return &Message{
+		ID:   InfoSelfServiceSettingsAAL2EnrollmentRequired,
+		Text: "Your account requires two-factor authentication. Set up a second factor to continue.",
+		Type: Info,
+	}
+}

@@ -115,6 +115,34 @@ func NewErrAALNotSatisfied(redirectTo string) *ErrAALNotSatisfied {
 	}
 }
 
+// ErrAAL2EnrollmentRequired is returned when AAL2 is required but the
+// identity has no second factor set up yet, so stepping up is impossible
+// and the identity must enroll a second factor first. It embeds
+// ErrAALNotSatisfied (and unwraps to it) so existing errors.As handling for
+// ErrAALNotSatisfied keeps working: the error stays a 403, and callers that
+// redirect the browser use RedirectTo, which points at the settings flow
+// initiation endpoint instead of the login flow. The error ID
+// (session_aal2_enrollment_required) distinguishes enrollment from step-up
+// (session_aal2_required).
+type ErrAAL2EnrollmentRequired struct {
+	*ErrAALNotSatisfied
+}
+
+// Unwrap returns the embedded ErrAALNotSatisfied so errors.As finds it.
+func (e *ErrAAL2EnrollmentRequired) Unwrap() error {
+	return e.ErrAALNotSatisfied
+}
+
+// NewErrAAL2EnrollmentRequired creates a new ErrAAL2EnrollmentRequired
+// redirecting to redirectTo, the settings flow initiation URL.
+func NewErrAAL2EnrollmentRequired(redirectTo string) *ErrAAL2EnrollmentRequired {
+	base := NewErrAALNotSatisfied(redirectTo)
+	base.IDField = text.ErrIDAAL2EnrollmentRequired
+	base.ErrorField = "Session does not fulfill the requested Authenticator Assurance Level and the identity has no second factor set up"
+	base.ReasonField = "An active session was found but it does not fulfill the requested Authenticator Assurance Level and the identity has no second factor set up. Please set up a second factor to resolve this issue."
+	return &ErrAAL2EnrollmentRequired{ErrAALNotSatisfied: base}
+}
+
 // Manager handles identity sessions.
 type Manager interface {
 	// UpsertAndIssueCookie stores a session in the database and issues a cookie by calling IssueCookie.
@@ -159,6 +187,9 @@ type Manager interface {
 	//
 	// - `highest_available`: If set requires the user to upgrade their session to the highest available AAL for that user.
 	// - `aal1`: Requires the user to have authenticated with at least one authentication factor.
+	// - `aal2`: Requires an AAL2 session. If the identity has a second factor set up, the
+	//   session must step up (ErrAALNotSatisfied). If it has none, ErrAAL2EnrollmentRequired
+	//   is returned, redirecting to the settings flow to enroll a second factor.
 	//
 	// This method is implemented in such a way, that if a second factor is found for the user, it is always assumed
 	// that the user is able to authenticate with it. This means that if a user has a second factor, the user is always

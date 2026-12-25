@@ -122,6 +122,13 @@ func (s *Strategy) Register(_ http.ResponseWriter, r *http.Request, regFlow *reg
 		return flow.ErrStrategyNotResponsible
 	}
 
+	// Server-side display name cap; the registration schema also carries
+	// maxLength 128, this keeps the limit if schema validation is bypassed.
+	if err := identity.ValidateCredentialDisplayName(p.RegisterDisplayName); err != nil {
+		return s.handleRegistrationError(r, regFlow, p, errors.WithStack(
+			herodot.ErrBadRequest().WithReasonf("%s", err)))
+	}
+
 	p.Method = s.SettingsStrategyID()
 	if err := flow.MethodEnabledAndAllowed(ctx, regFlow.GetFlowName(), s.SettingsStrategyID(), p.Method, s.d); err != nil {
 		return s.handleRegistrationError(r, regFlow, p, err)
@@ -179,6 +186,10 @@ func (s *Strategy) Register(_ http.ResponseWriter, r *http.Request, regFlow *reg
 
 	credentialWebAuthn := identity.CredentialFromWebAuthn(credential, true, webAuthnSess.UserID)
 	credentialWebAuthn.DisplayName = p.RegisterDisplayName
+	if err := credentialWebAuthn.ValidateCaps(); err != nil {
+		return s.handleRegistrationError(r, regFlow, p, errors.WithStack(
+			herodot.ErrBadRequest().WithReasonf("%s", err)))
+	}
 	credentialWebAuthnConfig, err := json.Marshal(identity.CredentialsWebAuthnConfig{
 		Credentials: identity.CredentialsWebAuthn{*credentialWebAuthn},
 	})

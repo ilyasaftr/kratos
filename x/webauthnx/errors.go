@@ -26,6 +26,18 @@ func ErrCredentialAlreadyRegistered(instancePtr string) *jsonschema.ValidationEr
 	return &jsonschema.ValidationError{Message: "this security key or passkey is already registered with your account", InstancePtr: instancePtr}
 }
 
+// ErrTooManyCredentials is returned when enrolling would exceed the
+// per-identity, per-credential-type cap (32 passkeys / 32 security keys).
+func ErrTooManyCredentials(instancePtr string) *jsonschema.ValidationError {
+	return &jsonschema.ValidationError{Message: "you have reached the maximum number of security keys or passkeys for your account, remove one before adding another", InstancePtr: instancePtr}
+}
+
+// ErrCredentialCapExceeded is returned when a credential exceeds the
+// display name or stored size cap; reason carries the specific limit.
+func ErrCredentialCapExceeded(instancePtr string, reason error) *jsonschema.ValidationError {
+	return &jsonschema.ValidationError{Message: reason.Error(), InstancePtr: instancePtr}
+}
+
 // ErrCreateCredential maps a go-webauthn CreateCredential failure to the
 // HTTP error the client should see. Attestation verification failures
 // (invalid or unrequested algorithm, challenge or origin mismatch, bad

@@ -75,6 +75,10 @@ func newMLDSAIssuerWith(t *testing.T, params mldsa.Parameters, alg string, joseA
 }
 
 func (i *mlDSAIssuer) sign(t *testing.T, claims map[string]any) string {
+	return i.signWithKid(t, claims, "mldsa-1")
+}
+
+func (i *mlDSAIssuer) signWithKid(t *testing.T, claims map[string]any, kid string) string {
 	t.Helper()
 	if _, ok := claims["iss"]; !ok {
 		claims["iss"] = i.server.URL
@@ -95,7 +99,7 @@ func (i *mlDSAIssuer) sign(t *testing.T, claims map[string]any) string {
 	require.NoError(t, err)
 	signer, err := jose.NewSigner(
 		jose.SigningKey{Algorithm: i.joseAlg, Key: i.privateKey},
-		(&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", "mldsa-1"),
+		(&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", kid),
 	)
 	require.NoError(t, err)
 	signed, err := signer.Sign(payload)
@@ -169,6 +173,43 @@ func TestProviderGenericOIDC_MLDSAIDToken(t *testing.T) {
 		_, err := claimsFor(t, issuer, issuer.sign(t, map[string]any{
 			"exp": time.Now().Add(-time.Hour).Unix(),
 		}))
+		require.Error(t, err)
+	})
+
+	t.Run("case=rejects token with unknown kid", func(t *testing.T) {
+		issuer := newMLDSAIssuer(t)
+		_, err := claimsFor(t, issuer, issuer.signWithKid(t, map[string]any{}, "no-such-kid"))
+		require.Error(t, err)
+	})
+
+	t.Run("case=accepts multiple audiences with matching azp", func(t *testing.T) {
+		issuer := newMLDSAIssuer(t)
+		claims, err := claimsFor(t, issuer, issuer.sign(t, map[string]any{
+			"aud": []string{"client", "other-service"}, "azp": "client",
+		}))
+		require.NoError(t, err)
+		assert.Equal(t, "subject-1", claims.Subject)
+	})
+
+	t.Run("case=rejects multiple audiences without azp", func(t *testing.T) {
+		issuer := newMLDSAIssuer(t)
+		_, err := claimsFor(t, issuer, issuer.sign(t, map[string]any{
+			"aud": []string{"client", "other-service"},
+		}))
+		require.Error(t, err)
+	})
+
+	t.Run("case=rejects multiple audiences with foreign azp", func(t *testing.T) {
+		issuer := newMLDSAIssuer(t)
+		_, err := claimsFor(t, issuer, issuer.sign(t, map[string]any{
+			"aud": []string{"client", "other-service"}, "azp": "other-service",
+		}))
+		require.Error(t, err)
+	})
+
+	t.Run("case=rejects single audience with foreign azp", func(t *testing.T) {
+		issuer := newMLDSAIssuer(t)
+		_, err := claimsFor(t, issuer, issuer.sign(t, map[string]any{"azp": "other-service"}))
 		require.Error(t, err)
 	})
 

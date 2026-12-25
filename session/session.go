@@ -259,11 +259,18 @@ func (s *Session) SetAuthenticatorAssuranceLevel() {
 			isAAL1 = true
 		case identity.AuthenticatorAssuranceLevel2:
 			isAAL2 = true
-			if m := amr.Method; m == identity.CredentialsTypeOIDC || m == identity.CredentialsTypeSAML {
+			if m := amr.Method; m == identity.CredentialsTypeOIDC || m == identity.CredentialsTypeSAML ||
+				m == identity.CredentialsTypePasskey {
 				// OIDC or SAML can elevate a session to AAL2 on their own
 				// because the upstream provider performed the MFA itself
 				// (carried over via the `acr` / `amr` claims and the provider's
-				// AAL2ACRValues / AAL2AMRValues config).
+				// AAL2ACRValues / AAL2AMRValues config). A passkey entry is
+				// only tagged AAL2 when the validated assertion carried
+				// user verification and the operator enabled it
+				// (selfservice.methods.passkey.config.aal2), so possession
+				// plus user verification in one ceremony is likewise AAL2
+				// on its own. Every other local method tagged AAL2 still
+				// needs a paired AAL1 entry.
 				isAAL1 = true
 			}
 		}
@@ -273,8 +280,8 @@ func (s *Session) SetAuthenticatorAssuranceLevel() {
 		s.AuthenticatorAssuranceLevel = identity.AuthenticatorAssuranceLevel2
 	} else {
 		// AAL1 covers every other case: single first-factor methods (password,
-		// OIDC without upstream MFA), an unpaired second-factor entry, or only
-		// recovery credentials.
+		// OIDC without upstream MFA, passkey without user verification), an
+		// unpaired second-factor entry, or only recovery credentials.
 		s.AuthenticatorAssuranceLevel = identity.AuthenticatorAssuranceLevel1
 	}
 }

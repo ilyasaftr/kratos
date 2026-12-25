@@ -8,6 +8,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/gofrs/uuid"
@@ -828,6 +830,54 @@ func TestImportWebAuthnCredentials(t *testing.T) {
 		_, ok := i.GetCredentials(CredentialsTypeWebAuthn)
 		assert.False(t, ok, "no webauthn credential should be persisted on the identity")
 	})
+	t.Run("case=rejects import over the credential count cap", func(t *testing.T) {
+		creds := make(CredentialsWebAuthn, MaxWebAuthnCredentialsPerType+1)
+		for i := range creds {
+			creds[i] = CredentialWebAuthn{ID: []byte(fmt.Sprintf("cred-%d", i)), UserHandle: []byte("user1")}
+		}
+		i := &Identity{}
+		err := h.importWebAuthnCredentials(ctx, i, creds)
+		requireBadRequestReason(t, err, "at most 32")
+		_, ok := i.GetCredentials(CredentialsTypeWebAuthn)
+		assert.False(t, ok)
+	})
+
+	t.Run("case=rejects import whose merged result exceeds the count cap", func(t *testing.T) {
+		existing := make(CredentialsWebAuthn, MaxWebAuthnCredentialsPerType)
+		for i := range existing {
+			existing[i] = CredentialWebAuthn{ID: []byte(fmt.Sprintf("cred-%d", i)), UserHandle: []byte("user1")}
+		}
+		i := &Identity{}
+		require.NoError(t, i.SetCredentialsWithConfig(
+			CredentialsTypeWebAuthn, Credentials{},
+			CredentialsWebAuthnConfig{Credentials: existing},
+		))
+		err := h.importWebAuthnCredentials(ctx, i, CredentialsWebAuthn{
+			{ID: []byte("cred-one-too-many"), UserHandle: []byte("user1")},
+		})
+		requireBadRequestReason(t, err, "at most 32")
+	})
+
+	t.Run("case=rejects import with display name over the cap", func(t *testing.T) {
+		i := &Identity{}
+		err := h.importPasskeyCredentials(ctx, i, CredentialsWebAuthn{
+			{ID: []byte("cred1"), UserHandle: []byte("user1"), DisplayName: strings.Repeat("a", MaxCredentialDisplayNameRunes+1)},
+		})
+		requireBadRequestReason(t, err, "display name")
+	})
+
+	t.Run("case=rejects attestation-bearing import over the size cap", func(t *testing.T) {
+		i := &Identity{}
+		err := h.importWebAuthnCredentials(ctx, i, CredentialsWebAuthn{
+			{
+				ID:          []byte("cred1"),
+				UserHandle:  []byte("user1"),
+				Attestation: &CredentialWebAuthnAttestation{Object: make([]byte, MaxStoredCredentialJSONBytes)},
+			},
+		})
+		requireBadRequestReason(t, err, "at most 16384 bytes")
+	})
+
 }
 
 func TestImportTOTPCredentials(t *testing.T) {

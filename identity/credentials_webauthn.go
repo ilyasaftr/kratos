@@ -7,9 +7,11 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"slices"
 	"sort"
 	"time"
+	"unicode/utf8"
 
 	"github.com/fxamacker/cbor/v2"
 	"github.com/go-webauthn/webauthn/protocol"
@@ -30,6 +32,83 @@ import (
 type CredentialsWebAuthnConfig struct {
 	// List of webauthn credentials.
 	Credentials CredentialsWebAuthn `json:"credentials"`
+}
+
+// Credential caps, enforced when a credential is first stored (settings
+// enrollment, registration, admin import). They bound per-identity storage
+// and rendering cost: at most 32 passkeys and 32 WebAuthn credentials per
+// identity (the cap applies per credential type, i.e. per stored config),
+// a display name of at most 128 runes, and at most 16 KiB of stored JSON
+// per credential. A stored ML-DSA-87 credential (2592-byte COSE public
+// key) marshals to roughly 3.9 KiB, well under the size cap; the cap
+// mainly rejects attestation-bearing imports that carry large attestation
+// objects or certificate chains. Caps are not enforced on removal or
+// sign-count updates, so legacy over-cap credentials stay removable.
+const (
+	MaxWebAuthnCredentialsPerType = 32
+	MaxCredentialDisplayNameRunes = 128
+	MaxStoredCredentialJSONBytes  = 16 * 1024
+)
+
+// ValidateCredentialDisplayName reports whether name fits the display name
+// cap of MaxCredentialDisplayNameRunes runes.
+func ValidateCredentialDisplayName(name string) error {
+	if utf8.RuneCountInString(name) > MaxCredentialDisplayNameRunes {
+		return errors.Errorf("credential display name must be at most %d characters", MaxCredentialDisplayNameRunes)
+	}
+	return nil
+}
+
+// ValidateDisplayName reports whether the credential's display name fits
+// the display name cap.
+func (c *CredentialWebAuthn) ValidateDisplayName() error {
+	if c == nil {
+		return errors.New("webauthn credential is missing")
+	}
+	return ValidateCredentialDisplayName(c.DisplayName)
+}
+
+// ValidateStoredSize reports whether the credential's stored JSON form fits
+// the MaxStoredCredentialJSONBytes cap.
+func (c *CredentialWebAuthn) ValidateStoredSize() error {
+	if c == nil {
+		return errors.New("webauthn credential is missing")
+	}
+	encoded, err := json.Marshal(c)
+	if err != nil {
+		return errors.Wrap(err, "unable to encode webauthn credential")
+	}
+	if len(encoded) > MaxStoredCredentialJSONBytes {
+		return errors.Errorf("stored webauthn credential must be at most %d bytes, got %d", MaxStoredCredentialJSONBytes, len(encoded))
+	}
+	return nil
+}
+
+// ValidateCaps reports whether the credential fits the display name and
+// stored size caps.
+func (c *CredentialWebAuthn) ValidateCaps() error {
+	if err := c.ValidateDisplayName(); err != nil {
+		return err
+	}
+	return c.ValidateStoredSize()
+}
+
+// ValidateCredentialCaps reports whether the whole config fits the
+// credential caps: at most MaxWebAuthnCredentialsPerType credentials, each
+// within the display name and stored size caps.
+func (c *CredentialsWebAuthnConfig) ValidateCredentialCaps() error {
+	if c == nil {
+		return errors.New("webauthn credentials config is missing")
+	}
+	if len(c.Credentials) > MaxWebAuthnCredentialsPerType {
+		return errors.Errorf("at most %d passkeys or security keys can be registered per credential type, got %d", MaxWebAuthnCredentialsPerType, len(c.Credentials))
+	}
+	for k := range c.Credentials {
+		if err := c.Credentials[k].ValidateCaps(); err != nil {
+			return errors.Wrapf(err, "credential %d", k)
+		}
+	}
+	return nil
 }
 
 // webAuthnUserHandleEntropyBytes is the amount of randomness in a generated

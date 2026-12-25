@@ -6,6 +6,7 @@ package identity
 import (
 	"encoding/base64"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -343,4 +344,64 @@ func TestNewWebAuthnUserHandle(t *testing.T) {
 		assert.False(t, duplicate, "generated handles must be unique: %q", handle)
 		seen[string(handle)] = struct{}{}
 	}
+}
+
+func TestCredentialCaps(t *testing.T) {
+	t.Parallel()
+
+	t.Run("case=synthetic ML-DSA-87 credential fits the stored size cap", func(t *testing.T) {
+		t.Parallel()
+		// ML-DSA-87 public keys are 2592 bytes; the stored COSE key is
+		// that plus a few CBOR framing bytes, base64-expanded in JSON.
+		cred := CredentialWebAuthn{
+			ID:              make([]byte, 32),
+			PublicKey:       make([]byte, 2592),
+			UserHandle:      []byte("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ"),
+			AttestationType: "none",
+			Authenticator:   &AuthenticatorWebAuthn{AAGUID: make([]byte, 16)},
+			DisplayName:     "Passkey",
+			Algorithm:       -50, // ML-DSA-87
+			IsPasswordless:  true,
+			Flags:           &CredentialWebAuthnFlags{UserPresent: true, UserVerified: true, BackupEligible: true, BackupState: true},
+			Transport:       []protocol.AuthenticatorTransport{protocol.Internal, protocol.Hybrid},
+		}
+		encoded, err := json.Marshal(cred)
+		require.NoError(t, err)
+		assert.Less(t, len(encoded), MaxStoredCredentialJSONBytes,
+			"stored ML-DSA-87 credential must fit the 16 KiB cap, got %d bytes", len(encoded))
+		assert.Less(t, len(encoded), 5*1024, "expected roughly 3.9 KiB, got %d bytes", len(encoded))
+		require.NoError(t, cred.ValidateCaps())
+	})
+
+	t.Run("case=display name cap counts runes", func(t *testing.T) {
+		t.Parallel()
+		// 128 multibyte runes fit, 129 do not.
+		require.NoError(t, ValidateCredentialDisplayName(strings.Repeat("é", MaxCredentialDisplayNameRunes)))
+		require.Error(t, ValidateCredentialDisplayName(strings.Repeat("é", MaxCredentialDisplayNameRunes+1)))
+		require.Error(t, ValidateCredentialDisplayName(strings.Repeat("a", MaxCredentialDisplayNameRunes+1)))
+	})
+
+	t.Run("case=oversize stored credential is rejected", func(t *testing.T) {
+		t.Parallel()
+		cred := CredentialWebAuthn{
+			ID:         []byte("cred"),
+			PublicKey:  make([]byte, MaxStoredCredentialJSONBytes),
+			UserHandle: []byte("handle"),
+			// Attestation-bearing imports are the realistic oversize case.
+			Attestation: &CredentialWebAuthnAttestation{Object: make([]byte, MaxStoredCredentialJSONBytes)},
+		}
+		require.Error(t, cred.ValidateStoredSize())
+		require.Error(t, cred.ValidateCaps())
+	})
+
+	t.Run("case=config count cap", func(t *testing.T) {
+		t.Parallel()
+		creds := make(CredentialsWebAuthn, MaxWebAuthnCredentialsPerType)
+		for i := range creds {
+			creds[i] = CredentialWebAuthn{ID: []byte{byte(i)}, UserHandle: []byte("handle")}
+		}
+		require.NoError(t, (&CredentialsWebAuthnConfig{Credentials: creds}).ValidateCredentialCaps())
+		creds = append(creds, CredentialWebAuthn{ID: []byte("one-too-many"), UserHandle: []byte("handle")})
+		require.Error(t, (&CredentialsWebAuthnConfig{Credentials: creds}).ValidateCredentialCaps())
+	})
 }

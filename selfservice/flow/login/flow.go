@@ -123,6 +123,20 @@ type Flow struct {
 	// and only on creating the login flow.
 	SessionTokenExchangeCode string `json:"session_token_exchange_code,omitempty" faker:"-" db:"-"`
 
+	// IDTokenNonceHash is the SHA-512 hex hash of the server-issued ID
+	// token nonce for this flow, set only for native (API) flows when
+	// feature_flags.oidc_server_issued_id_token_nonce is enabled. It is
+	// never exposed in the API.
+	IDTokenNonceHash sqlxx.NullString `json:"-" faker:"-" db:"id_token_nonce_hash"`
+
+	// IDTokenNonce is the server-issued nonce the client must pass to the
+	// OpenID Connect provider when requesting an ID token. This is only
+	// set if the flow is of type "api", only when
+	// feature_flags.oidc_server_issued_id_token_nonce is enabled, and
+	// only on creating the login flow. Fetching the flow does not return
+	// it again.
+	IDTokenNonce string `json:"id_token_nonce,omitempty" faker:"-" db:"-"`
+
 	// State represents the state of this request:
 	//
 	// - choose_method: ask the user to choose a method to sign in with
@@ -238,6 +252,14 @@ func NewFlow(reg flowDependencies, r *http.Request, flowType flow.Type) (*Flow, 
 	if err := flow.SetRequestBaseURL(f, x.BaseURLStringFromContext(r.Context())); err != nil {
 		return nil, err
 	}
+	if flowType == flow.TypeAPI && conf.OIDCServerIssuedIDTokenNonce(r.Context()) {
+		nonce, hash, err := flow.IssueIDTokenNonce()
+		if err != nil {
+			return nil, err
+		}
+		f.IDTokenNonce = nonce
+		f.IDTokenNonceHash = sqlxx.NullString(hash)
+	}
 	return f, nil
 }
 
@@ -257,6 +279,8 @@ func (f *Flow) GetHydraLoginRequest() *hydraclientgo.OAuth2LoginRequest { return
 func (f *Flow) AppendTo(src *url.URL) *url.URL                          { return flow.AppendFlowTo(src, f.ID) }
 func (f *Flow) SetState(state flow.State)                               { f.State = state }
 func (f *Flow) GetTransientPayload() json.RawMessage                    { return f.TransientPayload }
+func (f *Flow) GetIDTokenNonceHash() string                             { return f.IDTokenNonceHash.String() }
+func (f *Flow) GetExpiresAt() time.Time                                 { return f.ExpiresAt }
 
 // IsRefresh returns true if the login flow was triggered to re-authenticate the user.
 // This is the case if the refresh query parameter is set to true.
@@ -295,6 +319,9 @@ func (f *Flow) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	f.TestContext = nil
+	// The server-issued nonce is only ever set by NewFlow and returned at
+	// creation; never accept it from a submitted flow blob.
+	f.IDTokenNonce = ""
 	return nil
 }
 

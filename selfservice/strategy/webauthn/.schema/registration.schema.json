@@ -17,7 +17,8 @@
       "maxLength": 65536
     },
     "webauthn_register_displayname": {
-      "type": "string"
+      "type": "string",
+      "maxLength": 128
     },
     "transient_payload": {
       "type": "object",

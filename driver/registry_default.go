@@ -209,7 +209,7 @@ func (m *RegistryDefault) RegisterPublicRoutes(ctx context.Context, router *http
 	m.VerificationHandler().RegisterPublicRoutes(router)
 
 	m.HealthHandler(ctx).SetHealthRoutes(router, false)
-	webauthnx.RegisterWebauthnRoute(router)
+	webauthnx.RegisterWebauthnRoute(router, m)
 
 	for _, s := range m.selfServiceStrategies() {
 		s, ok := s.(x.PublicHandler)
@@ -833,6 +833,10 @@ func (m *RegistryDefault) RegistrationCodePersister() code.RegistrationCodePersi
 	return m.persister
 }
 func (m *RegistryDefault) PendingTraitsChangePersister() identity.PendingTraitsChangePersister {
+	return m.Persister()
+}
+
+func (m *RegistryDefault) UsedNoncePersister() persistence.UsedNoncePersister {
 	return m.Persister()
 }
 

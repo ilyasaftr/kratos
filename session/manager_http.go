@@ -387,71 +387,90 @@ func (s *ManagerHTTP) DoesSessionSatisfy(ctx context.Context, sess *Session, req
 			return nil
 		}
 		return NewErrAALNotSatisfied(loginURL.String())
-	case config.HighestAvailableAAL:
-		if sess.AuthenticatorAssuranceLevel == identity.AuthenticatorAssuranceLevel2 {
-			// The session has AAL2, nothing to check.
-			return nil
-		}
-
-		// The session is AAL1, we asked for `highest_available` AAL, so the only thing we can do
-		// is actually check what authentication methods the identity has.
-		if sess.Identity == nil {
-			// This is nil if the session did not expand the identity field.
-			sess.Identity, err = s.r.IdentityPool().GetIdentity(ctx, sess.IdentityID, identity.ExpandNothing)
-			if err != nil {
-				return err
-			}
-		}
-
-		if aal, ok := sess.Identity.InternalAvailableAAL.ToAAL(); ok && aal == identity.AuthenticatorAssuranceLevel2 {
-			// Identity gives us AAL2, but the session is still AAL1. We need to upgrade the session.
-			return NewErrAALNotSatisfied(loginURL.String())
-		}
-
-		// Identity AAL is not 2, we refresh:
-
-		// The identity was apparently fetched without credentials. Let's hydrate them.
-		if len(sess.Identity.Credentials) == 0 {
-			if err := s.r.PrivilegedIdentityPool().HydrateIdentityAssociations(ctx, sess.Identity, identity.ExpandCredentials); err != nil {
-				return err
-			}
-		}
-
-		// Great, now we determine the identity's available AAL
-		if err := sess.Identity.SetAvailableAAL(ctx, s.r.IdentityManager()); err != nil {
+	case config.HighestAvailableAAL, string(identity.AuthenticatorAssuranceLevel2):
+		// The session is AAL1 (AAL2 returned above), so the only thing we can
+		// do is check what authentication methods the identity has.
+		available, err := s.resolveAvailableAAL(ctx, sess, managerOpts)
+		if err != nil {
 			return err
 		}
 
-		// We override the result with our newly computed values
-		available, valid := sess.Identity.InternalAvailableAAL.ToAAL()
-		if !valid {
-			// Unlikely to happen because SetAvailableAAL will either return an error, or a valid value - but not no error and an invalid value.
-			return errors.WithStack(x.PseudoPanic.WithReasonf("Unable to determine available authentication methods for session: %s", sess.ID))
+		if available == identity.AuthenticatorAssuranceLevel2 {
+			// The identity has AAL2, the session has AAL1, we need to upgrade
+			// the session by stepping up in the login flow.
+			return NewErrAALNotSatisfied(loginURL.String())
 		}
 
-		switch available {
-		case identity.NoAuthenticatorAssuranceLevel:
-			// The identity has AAL0, the session has AAL1, we're good.
+		if requestedAAL == config.HighestAvailableAAL {
+			// The identity has AAL0 or AAL1 and the session has AAL1, we're good.
 			return nil
-		case identity.AuthenticatorAssuranceLevel1:
-			// The identity has AAL1, the session has AAL1, we're good.
-			return nil
-		case identity.AuthenticatorAssuranceLevel2:
-			// The identity has AAL2, the session has AAL1, we need to upgrade the session.
-
-			// Since we ended up here, it also means that `sess.Identity.InternalAvailableAAL` was `aal1` and is now `aal2`.
-			// Let's update the database.
-			if managerOpts.upsertAAL {
-				if err := s.r.PrivilegedIdentityPool().UpdateIdentityColumns(ctx, sess.Identity, "available_aal"); err != nil {
-					return err
-				}
-			}
 		}
 
-		return NewErrAALNotSatisfied(loginURL.String())
+		// AAL2 is required but the identity has no second factor set up, so
+		// stepping up is impossible: direct the identity to enroll a second
+		// factor in the settings flow instead of the login flow. The path is
+		// hardcoded like the login path above to avoid an import cycle with
+		// the settings flow package.
+		settingsURL := urlx.AppendPaths(s.r.Config().SelfPublicURL(ctx), "/self-service/settings/browser")
+		if managerOpts.requestURL != "" {
+			settingsURL.RawQuery = url.Values{"return_to": {managerOpts.requestURL}}.Encode()
+		}
+		return NewErrAAL2EnrollmentRequired(settingsURL.String())
 	}
 
 	return errors.Errorf("requested unknown aal: %s", requestedAAL)
+}
+
+// resolveAvailableAAL determines the highest AAL the session's identity can
+// reach with its set-up credentials, hydrating the credentials lazily when
+// the identity was fetched without them. A stored available AAL of AAL2 is
+// trusted as-is; anything else is recomputed from the credentials so a
+// stale stored value cannot hide a second factor. When recomputation finds
+// AAL2 and the upsertAAL option is set, the stored value is updated.
+func (s *ManagerHTTP) resolveAvailableAAL(ctx context.Context, sess *Session, managerOpts *options) (identity.AuthenticatorAssuranceLevel, error) {
+	if sess.Identity == nil {
+		// This is nil if the session did not expand the identity field.
+		var err error
+		sess.Identity, err = s.r.IdentityPool().GetIdentity(ctx, sess.IdentityID, identity.ExpandNothing)
+		if err != nil {
+			return identity.NoAuthenticatorAssuranceLevel, err
+		}
+	}
+
+	if aal, ok := sess.Identity.InternalAvailableAAL.ToAAL(); ok && aal == identity.AuthenticatorAssuranceLevel2 {
+		return aal, nil
+	}
+
+	// Identity AAL is not 2, we refresh:
+
+	// The identity was apparently fetched without credentials. Let's hydrate them.
+	if len(sess.Identity.Credentials) == 0 {
+		if err := s.r.PrivilegedIdentityPool().HydrateIdentityAssociations(ctx, sess.Identity, identity.ExpandCredentials); err != nil {
+			return identity.NoAuthenticatorAssuranceLevel, err
+		}
+	}
+
+	// Great, now we determine the identity's available AAL
+	if err := sess.Identity.SetAvailableAAL(ctx, s.r.IdentityManager()); err != nil {
+		return identity.NoAuthenticatorAssuranceLevel, err
+	}
+
+	// We override the result with our newly computed values
+	available, valid := sess.Identity.InternalAvailableAAL.ToAAL()
+	if !valid {
+		// Unlikely to happen because SetAvailableAAL will either return an error, or a valid value - but not no error and an invalid value.
+		return identity.NoAuthenticatorAssuranceLevel, errors.WithStack(x.PseudoPanic.WithReasonf("Unable to determine available authentication methods for session: %s", sess.ID))
+	}
+
+	if available == identity.AuthenticatorAssuranceLevel2 && managerOpts.upsertAAL {
+		// Since we ended up here, it also means that `sess.Identity.InternalAvailableAAL` was `aal1` and is now `aal2`.
+		// Let's update the database.
+		if err := s.r.PrivilegedIdentityPool().UpdateIdentityColumns(ctx, sess.Identity, "available_aal"); err != nil {
+			return identity.NoAuthenticatorAssuranceLevel, err
+		}
+	}
+
+	return available, nil
 }
 
 func (s *ManagerHTTP) SessionAddAuthenticationMethods(ctx context.Context, sid uuid.UUID, ams ...AuthenticationMethod) (err error) {

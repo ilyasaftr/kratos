@@ -23,6 +23,18 @@ type Strategy interface {
 	CompletedAuthenticationMethod(ctx context.Context) session.AuthenticationMethod
 }
 
+// FlowAwareStrategy is an optional interface for login strategies whose
+// completed authentication method depends on what happened in this flow,
+// not just on the strategy. The login handler prefers
+// CompletedAuthenticationMethodForFlow over CompletedAuthenticationMethod
+// when a strategy implements it. Implementations must only use evidence
+// recorded in the flow by a validated ceremony in this flow; the passkey
+// strategy uses it to report AAL2 for a user-verified assertion when
+// configured to do so.
+type FlowAwareStrategy interface {
+	CompletedAuthenticationMethodForFlow(ctx context.Context, f *Flow) session.AuthenticationMethod
+}
+
 type Strategies []Strategy
 
 type LinkableStrategy interface {

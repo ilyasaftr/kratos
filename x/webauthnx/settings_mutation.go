@@ -63,7 +63,13 @@ func encodeWebAuthnConfig(cc *identity.CredentialsWebAuthnConfig) ([]byte, error
 // writer. The credential must carry the user handle its ceremony ran
 // under; the whole resulting config is validated inside the lock, before
 // the append is encoded, so a handle-less credential can never be
-// persisted or ride along from a previous config.
+// persisted or ride along from a previous config. The credential caps
+// (count per credential type, display name, stored size; see
+// identity.MaxWebAuthnCredentialsPerType) are enforced here too, against
+// the latest committed config inside the lock, so concurrent enrollments
+// cannot race past the count cap. Existing credentials are not re-checked
+// against the caps, so legacy over-cap credentials stay removable through
+// RemoveCredentialMutation, which enforces no caps.
 func AddCredentialMutation(credential identity.CredentialWebAuthn, duplicateInstancePtr string) func(config []byte) ([]byte, error) {
 	return func(config []byte) ([]byte, error) {
 		if err := credential.ValidateUserHandle(); err != nil {
@@ -77,6 +83,12 @@ func AddCredentialMutation(credential identity.CredentialWebAuthn, duplicateInst
 			if bytes.Equal(cc.Credentials[k].ID, credential.ID) {
 				return nil, errors.WithStack(ErrCredentialAlreadyRegistered(duplicateInstancePtr))
 			}
+		}
+		if len(cc.Credentials) >= identity.MaxWebAuthnCredentialsPerType {
+			return nil, errors.WithStack(ErrTooManyCredentials(duplicateInstancePtr))
+		}
+		if err := credential.ValidateCaps(); err != nil {
+			return nil, errors.WithStack(ErrCredentialCapExceeded(duplicateInstancePtr, err))
 		}
 		cc.Credentials = append(cc.Credentials, credential)
 		if err := cc.ValidateUserHandles(); err != nil {

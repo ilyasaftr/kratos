@@ -83,6 +83,7 @@ const (
 	InfoSelfServiceSettingsRemoveDeviceAuthnKey
 	InfoSelfServiceSettingsDeviceAuthnNonce
 	InfoSelfServiceSettingsManagedByOrganization
+	InfoSelfServiceSettingsAAL2EnrollmentRequired // 1050024
 )
 
 const (

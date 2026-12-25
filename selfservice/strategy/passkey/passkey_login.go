@@ -297,6 +297,20 @@ func (s *Strategy) loginAuthenticate(ctx context.Context, r *http.Request, f *lo
 		return nil, s.handleLoginError(r, f, x.WrapWithIdentityIDError(errors.WithStack(schema.NewWebAuthnVerifierWrongError("#/")), i.ID))
 	}
 
+	// Record whether this validated assertion carried user verification.
+	// The flag is read from the assertion itself, never from the flags
+	// stored on the credential at registration, and it is written
+	// explicitly as true or false so a stale or absent value can never be
+	// mistaken for verification. CompletedAuthenticationMethodForFlow
+	// turns it into AAL2 only when the operator enabled
+	// selfservice.methods.passkey.config.aal2=if_user_verified.
+	f.InternalContext, err = sjson.SetBytes(f.InternalContext,
+		flow.PrefixInternalContextKey(s.ID(), InternalContextKeyUserVerified),
+		webAuthnResponse.Response.AuthenticatorData.Flags.HasUserVerified())
+	if err != nil {
+		return nil, s.handleLoginError(r, f, x.WrapWithIdentityIDError(errors.WithStack(err), i.ID))
+	}
+
 	// Persist the updated signature counter and clone warning for W3C WebAuthn
 	// clone detection. This must not block the login: the user already proved
 	// possession of the authenticator.

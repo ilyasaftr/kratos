@@ -174,10 +174,21 @@ func (h *Handler) NewFlow(ctx context.Context, w http.ResponseWriter, r *http.Re
 		return nil, err
 	}
 
+	enrollment, err := h.aal2EnrollmentOnly(ctx, s, i)
+	if err != nil {
+		return nil, err
+	}
+
 	filters := PrepareOrganizations(r, f, i, h.d.Config().Organizations(ctx))
 
 	cookieStore := continuity.NewCookieReferenceStore(h.d.ContinuityCookieManager(ctx))
 	for _, strategy := range h.d.SettingsStrategies(ctx, filters...) {
+		if enrollment && !h.enrollmentStrategyAllowed(ctx, strategy.SettingsStrategyID()) {
+			// Forced AAL2 enrollment: only MFA-enrolling strategies are
+			// populated. Submit-time enforcement in updateSettingsFlow is
+			// the security boundary; this keeps the rendered flow honest.
+			continue
+		}
 		if err := h.d.ContinuityManager().Abort(ctx, w, r, ContinuityKey(strategy.SettingsStrategyID()), cookieStore); err != nil {
 			return nil, err
 		}
@@ -185,6 +196,10 @@ func (h *Handler) NewFlow(ctx context.Context, w http.ResponseWriter, r *http.Re
 		if err := strategy.PopulateSettingsMethod(ctx, r, i, f); err != nil {
 			return nil, err
 		}
+	}
+
+	if enrollment {
+		h.applyEnrollmentRestrictions(ctx, f)
 	}
 
 	ds, err := h.d.Config().IdentityTraitsSchemaURL(ctx, i.SchemaID)
@@ -277,7 +292,7 @@ func (h *Handler) createNativeSettingsFlow(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	if err := h.d.SessionManager().DoesSessionSatisfy(ctx, s, h.d.Config().SelfServiceSettingsRequiredAAL(ctx)); err != nil {
+	if _, err := h.checkSettingsAAL(ctx, s); err != nil {
 		h.d.Writer().WriteError(w, r, err)
 		return
 	}
@@ -377,7 +392,7 @@ func (h *Handler) createBrowserSettingsFlow(w http.ResponseWriter, r *http.Reque
 		managerOptions = append(managerOptions, session.WithRequestURL(requestURL.String()))
 	}
 
-	if err := h.d.SessionManager().DoesSessionSatisfy(ctx, s, h.d.Config().SelfServiceSettingsRequiredAAL(ctx), managerOptions...); err != nil {
+	if _, err := h.checkSettingsAAL(ctx, s, managerOptions...); err != nil {
 		h.d.SettingsFlowErrorHandler().WriteFlowError(ctx, w, r, node.DefaultGroup, nil, nil, nil, err)
 		return
 	}
@@ -491,7 +506,8 @@ func (h *Handler) getSettingsFlow(w http.ResponseWriter, r *http.Request) {
 	// to a page displaying raw JSON to the client (browser), which is not what we want.
 	// Let's rather carry over the flow ID as a query parameter and redirect to the settings UI URL.
 	requestURL := urlx.CopyWithQuery(h.d.Config().SelfServiceFlowSettingsUI(ctx), url.Values{"flow": {rid.String()}})
-	if err := h.d.SessionManager().DoesSessionSatisfy(ctx, sess, h.d.Config().SelfServiceSettingsRequiredAAL(ctx), session.WithRequestURL(requestURL.String())); err != nil {
+	enrollment, err := h.checkSettingsAAL(ctx, sess, session.WithRequestURL(requestURL.String()))
+	if err != nil {
 		h.d.Writer().WriteError(w, r, err)
 		return
 	}
@@ -510,6 +526,13 @@ func (h *Handler) getSettingsFlow(w http.ResponseWriter, r *http.Request) {
 			WithReason("The settings flow has expired. Call the settings flow init API endpoint to initialize a new settings flow.").
 			WithDetail("api", urlx.AppendPaths(h.d.Config().SelfPublicURL(ctx), RouteInitAPIFlow).String())))
 		return
+	}
+
+	if enrollment {
+		// The flow may have been created before enrollment mode applied;
+		// render only the enrollment strategies. This mutates the in-memory
+		// copy only, submit-time enforcement is the security boundary.
+		h.applyEnrollmentRestrictions(ctx, pr)
 	}
 
 	h.d.Writer().Write(w, r, pr)
@@ -661,9 +684,24 @@ func (h *Handler) updateSettingsFlow(w http.ResponseWriter, r *http.Request) {
 	}
 
 	requestURL := x.RequestURL(r).String()
-	if err := h.d.SessionManager().DoesSessionSatisfy(ctx, ss, h.d.Config().SelfServiceSettingsRequiredAAL(ctx), session.WithRequestURL(requestURL)); err != nil {
+	enrollment, err := h.checkSettingsAAL(ctx, ss, session.WithRequestURL(requestURL))
+	if err != nil {
 		h.d.SettingsFlowErrorHandler().WriteFlowError(ctx, w, r, node.DefaultGroup, f, nil, nil, err)
 		return
+	}
+
+	if enrollment {
+		// Enrollment mode allows enrolling a second factor, not removing
+		// credentials through an otherwise-allowed strategy.
+		removal, err := enrollmentRemovalRequested(r)
+		if err != nil {
+			h.d.SettingsFlowErrorHandler().WriteFlowError(ctx, w, r, node.DefaultGroup, f, ss.Identity, ss, err)
+			return
+		}
+		if removal {
+			h.d.SettingsFlowErrorHandler().WriteFlowError(ctx, w, r, node.DefaultGroup, f, ss.Identity, ss, h.errAAL2EnrollmentRequired(ctx, requestURL))
+			return
+		}
 	}
 
 	if err := f.Valid(h.d.Clock(), ss); err != nil {
@@ -674,6 +712,12 @@ func (h *Handler) updateSettingsFlow(w http.ResponseWriter, r *http.Request) {
 	var s string
 	var updateContext *UpdateContext
 	for _, strat := range h.d.AllSettingsStrategies() {
+		if enrollment && !h.enrollmentStrategyAllowed(ctx, strat.SettingsStrategyID()) {
+			// Security boundary for forced AAL2 enrollment: non-MFA
+			// strategies never run, even if the flow was created before
+			// enrollment mode applied or the payload is hand-crafted.
+			continue
+		}
 		uc, err := strat.Settings(ctx, w, r, f, ss)
 		if errors.Is(err, flow.ErrStrategyNotResponsible) {
 			continue
@@ -690,6 +734,10 @@ func (h *Handler) updateSettingsFlow(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if updateContext == nil {
+		if enrollment {
+			h.d.SettingsFlowErrorHandler().WriteFlowError(ctx, w, r, node.DefaultGroup, f, ss.Identity, ss, h.errAAL2EnrollmentRequired(ctx, requestURL))
+			return
+		}
 		h.d.SettingsFlowErrorHandler().WriteFlowError(ctx, w, r, node.DefaultGroup, f, ss.Identity, ss, errors.WithStack(schema.NewNoSettingsStrategyResponsible()))
 		return
 	}

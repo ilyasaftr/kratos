@@ -113,6 +113,8 @@ const (
 	ViperKeyUseLegacyRequireVerifiedLoginError               = "feature_flags.legacy_require_verified_login_error"
 	ViperKeyLegacyAllowInsecureOrigins                       = "feature_flags.legacy_allow_insecure_origins"
 	ViperKeyRefreshLoginChooseAddress                        = "feature_flags.refresh_login_choose_address"
+	ViperKeyFeatureFlagWebAuthnRejectCrossOrigin             = "feature_flags.webauthn_reject_cross_origin"
+	ViperKeyOIDCServerIssuedIDTokenNonce                     = "feature_flags.oidc_server_issued_id_token_nonce"
 	ViperKeySessionRefreshMinTimeLeft                        = "session.earliest_possible_extend"
 	ViperKeyCookieSameSite                                   = "cookies.same_site"
 	ViperKeyCookieDomain                                     = "cookies.domain"
@@ -205,6 +207,7 @@ const (
 	ViperKeyPasskeyAttestationPreference                     = "selfservice.methods.passkey.config.attestation.preference"
 	ViperKeyPasskeyRegistrationTimeout                       = "selfservice.methods.passkey.config.timeouts.registration"
 	ViperKeyPasskeyLoginTimeout                              = "selfservice.methods.passkey.config.timeouts.login"
+	ViperKeyPasskeyAAL2                                      = "selfservice.methods.passkey.config.aal2"
 	ViperKeyOrganizations                                    = "selfservice.methods.b2b.config.organizations"
 	ViperKeyOAuth2ProviderURL                                = "oauth2_provider.url"
 	ViperKeyOAuth2ProviderHeader                             = "oauth2_provider.headers"
@@ -1585,6 +1588,51 @@ func (p *Config) RefreshLoginChooseAddress(ctx context.Context) bool {
 	return p.GetProvider(ctx).Bool(ViperKeyRefreshLoginChooseAddress)
 }
 
+// WebAuthnRejectCrossOrigin reports whether WebAuthn and passkey
+// ceremonies whose clientDataJSON carries crossOrigin=true (an embedded,
+// cross-origin context) are rejected. It defaults to true in this fork:
+// cross-origin ceremonies have always been rejected here (go-webauthn's
+// RPAllowCrossOrigin was never enabled), and the flag exists so an
+// operator can explicitly opt in to allowing them, never so an upgrade
+// silently loosens the check. The fallback is expressed with BoolF, like
+// the other default-true booleans, so the default applies when the key
+// is unset even though the config schema also declares it.
+func (p *Config) WebAuthnRejectCrossOrigin(ctx context.Context) bool {
+	return p.GetProvider(ctx).BoolF(ViperKeyFeatureFlagWebAuthnRejectCrossOrigin, true)
+}
+
+// Passkey AAL2 modes for ViperKeyPasskeyAAL2.
+const (
+	// PasskeyAAL2Never keeps every passkey login at AAL1.
+	PasskeyAAL2Never = "never"
+	// PasskeyAAL2IfUserVerified elevates a passkey login to AAL2 when the
+	// validated assertion carries the user-verified flag.
+	PasskeyAAL2IfUserVerified = "if_user_verified"
+)
+
+// PasskeyAAL2 returns when a passkey login may reach AAL2. It defaults to
+// PasskeyAAL2Never; any value other than PasskeyAAL2IfUserVerified (for
+// example one that slipped past schema validation) also fails closed to
+// PasskeyAAL2Never. AAL2 here is about user verification (biometrics or
+// PIN) in the assertion, not about the credential algorithm: it applies
+// equally to ES256 and ML-DSA-87 credentials.
+func (p *Config) PasskeyAAL2(ctx context.Context) string {
+	if p.GetProvider(ctx).StringF(ViperKeyPasskeyAAL2, PasskeyAAL2Never) == PasskeyAAL2IfUserVerified {
+		return PasskeyAAL2IfUserVerified
+	}
+	return PasskeyAAL2Never
+}
+
+// OIDCServerIssuedIDTokenNonce enables server-issued ID token nonces for
+// native (API) login and registration flows: the flow creation response
+// carries an id_token_nonce the client must pass to the provider, and a
+// submitted ID token is only accepted if its nonce claim matches the
+// hash stored on the flow, exactly once. Default false; only enable
+// once native clients send the server-issued nonce to the provider.
+func (p *Config) OIDCServerIssuedIDTokenNonce(ctx context.Context) bool {
+	return p.GetProvider(ctx).Bool(ViperKeyOIDCServerIssuedIDTokenNonce)
+}
+
 func (p *Config) SessionRefreshMinTimeLeft(ctx context.Context) time.Duration {
 	return p.GetProvider(ctx).DurationF(ViperKeySessionRefreshMinTimeLeft, p.SessionLifespan(ctx))
 }
@@ -1807,9 +1855,10 @@ func (p *Config) WebAuthnConfig(ctx context.Context) *webauthn.Config {
 	origin := p.GetProvider(ctx).String(ViperKeyWebAuthnRPOrigin)
 	origins := p.GetProvider(ctx).StringsF(ViperKeyWebAuthnRPOrigins, []string{cmp.Or(origin, scheme+"://"+id)})
 	return &webauthn.Config{
-		RPDisplayName: p.GetProvider(ctx).String(ViperKeyWebAuthnRPDisplayName),
-		RPID:          id,
-		RPOrigins:     origins,
+		RPDisplayName:      p.GetProvider(ctx).String(ViperKeyWebAuthnRPDisplayName),
+		RPID:               id,
+		RPOrigins:          origins,
+		RPAllowCrossOrigin: !p.WebAuthnRejectCrossOrigin(ctx),
 		AuthenticatorSelection: protocol.AuthenticatorSelection{
 			UserVerification: protocol.VerificationDiscouraged,
 		},
@@ -1844,6 +1893,7 @@ func (p *Config) PasskeyConfig(ctx context.Context) *webauthn.Config {
 		RPDisplayName:          p.GetProvider(ctx).String(ViperKeyPasskeyRPDisplayName),
 		RPID:                   id,
 		RPOrigins:              origins,
+		RPAllowCrossOrigin:     !p.WebAuthnRejectCrossOrigin(ctx),
 		AuthenticatorSelection: authSel,
 		AttestationPreference: protocol.ConveyancePreference(
 			p.GetProvider(ctx).StringF(ViperKeyPasskeyAttestationPreference, string(protocol.PreferNoAttestation))),

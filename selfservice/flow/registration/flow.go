@@ -118,6 +118,20 @@ type Flow struct {
 	// and only on creating the flow.
 	SessionTokenExchangeCode string `json:"session_token_exchange_code,omitempty" faker:"-" db:"-"`
 
+	// IDTokenNonceHash is the SHA-512 hex hash of the server-issued ID
+	// token nonce for this flow, set only for native (API) flows when
+	// feature_flags.oidc_server_issued_id_token_nonce is enabled. It is
+	// never exposed in the API.
+	IDTokenNonceHash sqlxx.NullString `json:"-" faker:"-" db:"id_token_nonce_hash"`
+
+	// IDTokenNonce is the server-issued nonce the client must pass to the
+	// OpenID Connect provider when requesting an ID token. This is only
+	// set if the flow is of type "api", only when
+	// feature_flags.oidc_server_issued_id_token_nonce is enabled, and
+	// only on creating the registration flow. Fetching the flow does not return
+	// it again.
+	IDTokenNonce string `json:"id_token_nonce,omitempty" faker:"-" db:"-"`
+
 	// State represents the state of this request:
 	//
 	// - choose_method: ask the user to choose a method (e.g. registration with email)
@@ -198,6 +212,14 @@ func NewFlow(reg flowDependencies, r *http.Request, ft flow.Type) (*Flow, error)
 	if err := flow.SetRequestBaseURL(f, x.BaseURLStringFromContext(r.Context())); err != nil {
 		return nil, err
 	}
+	if ft == flow.TypeAPI && conf.OIDCServerIssuedIDTokenNonce(r.Context()) {
+		nonce, hash, err := flow.IssueIDTokenNonce()
+		if err != nil {
+			return nil, err
+		}
+		f.IDTokenNonce = nonce
+		f.IDTokenNonceHash = sqlxx.NullString(hash)
+	}
 	return f, nil
 }
 
@@ -213,6 +235,8 @@ func (f *Flow) GetState() State                                         { return
 func (Flow) GetFlowName() flow.FlowName                                 { return flow.RegistrationFlow }
 func (f *Flow) SetState(state State)                                    { f.State = state }
 func (f *Flow) GetTransientPayload() json.RawMessage                    { return f.TransientPayload }
+func (f *Flow) GetIDTokenNonceHash() string                             { return f.IDTokenNonceHash.String() }
+func (f *Flow) GetExpiresAt() time.Time                                 { return f.ExpiresAt }
 func (f *Flow) SetReturnToVerification(to string)                       { f.ReturnToVerification = to }
 func (f *Flow) GetOAuth2LoginChallenge() sqlxx.NullString               { return f.OAuth2LoginChallenge }
 func (f *Flow) GetHydraLoginRequest() *hydraclientgo.OAuth2LoginRequest { return f.HydraLoginRequest }
@@ -255,6 +279,18 @@ func (f Flow) MarshalJSON() ([]byte, error) {
 	type local Flow
 	f.SetReturnTo()
 	return json.Marshal(local(f))
+}
+
+// UnmarshalJSON drops any incoming id_token_nonce. The server-issued
+// nonce is only ever set by NewFlow and returned at creation; never
+// accept it from a submitted flow blob.
+func (f *Flow) UnmarshalJSON(data []byte) error {
+	type local Flow
+	if err := json.Unmarshal(data, (*local)(f)); err != nil {
+		return err
+	}
+	f.IDTokenNonce = ""
+	return nil
 }
 
 func (f *Flow) SetReturnTo() {

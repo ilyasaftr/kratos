@@ -176,6 +176,10 @@ func (s *Strategy) Register(w http.ResponseWriter, r *http.Request, regFlow *reg
 	}
 
 	credentialWebAuthn := identity.CredentialFromWebAuthn(credential, true, webAuthnSess.UserID)
+	if err := credentialWebAuthn.ValidateCaps(); err != nil {
+		return s.handleRegistrationError(w, r, regFlow, params, errors.WithStack(
+			herodot.ErrBadRequest().WithReasonf("%s", err)))
+	}
 	credentialWebAuthnConfig, err := json.Marshal(identity.CredentialsWebAuthnConfig{
 		Credentials: identity.CredentialsWebAuthn{*credentialWebAuthn},
 	})

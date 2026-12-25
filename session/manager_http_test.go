@@ -1124,6 +1124,99 @@ func TestDoesSessionSatisfy(t *testing.T) {
 	}
 }
 
+func TestDoesSessionSatisfyAAL2(t *testing.T) {
+	t.Parallel()
+
+	_, reg := pkg.NewFastRegistryWithMocks(t,
+		configx.WithValues(testhelpers.DefaultIdentitySchemaConfig("file://./stub/identity.schema.json")),
+	)
+	ctx := t.Context()
+	req := testhelpers.NewTestHTTPRequest(t, "GET", "/sessions/whoami", nil)
+
+	newSession := func(t *testing.T, id *identity.Identity, methods ...identity.CredentialsType) *session.Session {
+		t.Helper()
+		require.NoError(t, reg.PrivilegedIdentityPool().CreateIdentity(ctx, id))
+		s := session.NewInactiveSession()
+		for _, m := range methods {
+			aal := identity.AuthenticatorAssuranceLevel1
+			if m == identity.CredentialsTypeWebAuthn {
+				aal = identity.AuthenticatorAssuranceLevel2
+			}
+			s.CompletedLoginFor(m, aal)
+		}
+		require.NoError(t, reg.SessionManager().ActivateSession(req, s, id, time.Now().UTC()))
+		return s
+	}
+
+	t.Run("case=session aal2 passes", func(t *testing.T) {
+		t.Parallel()
+		s := newSession(t, newAAL2Identity(), identity.CredentialsTypePassword, identity.CredentialsTypeWebAuthn)
+		require.NoError(t, reg.SessionManager().DoesSessionSatisfy(ctx, s, "aal2"))
+	})
+
+	t.Run("case=available aal2 with session aal1 is step-up", func(t *testing.T) {
+		t.Parallel()
+		s := newSession(t, newAAL2Identity(), identity.CredentialsTypePassword)
+		err := reg.SessionManager().DoesSessionSatisfy(ctx, s, "aal2", session.WithRequestURL("https://myapp.com/settings?id=123"))
+		require.Error(t, err)
+
+		var enrollErr *session.ErrAAL2EnrollmentRequired
+		assert.NotErrorAs(t, err, &enrollErr, "step-up must not be reported as enrollment")
+
+		var aalErr *session.ErrAALNotSatisfied
+		require.ErrorAs(t, err, &aalErr)
+		assert.Equal(t, "session_aal2_required", aalErr.ID())
+		assert.Equal(t, http.StatusForbidden, aalErr.StatusCode())
+		u := x.Must(url.Parse(aalErr.RedirectTo))
+		assert.Equal(t, "/self-service/login/browser", u.Path)
+		assert.Equal(t, "aal2", u.Query().Get("aal"))
+		assert.Equal(t, "https://myapp.com/settings?id=123", u.Query().Get("return_to"))
+	})
+
+	t.Run("case=available aal1 with session aal1 is enrollment", func(t *testing.T) {
+		t.Parallel()
+		s := newSession(t, newAAL1Identity(), identity.CredentialsTypePassword)
+		err := reg.SessionManager().DoesSessionSatisfy(ctx, s, "aal2", session.WithRequestURL("https://myapp.com/settings?id=123"))
+		require.Error(t, err)
+
+		var enrollErr *session.ErrAAL2EnrollmentRequired
+		require.ErrorAs(t, err, &enrollErr)
+		assert.Equal(t, "session_aal2_enrollment_required", enrollErr.ID())
+		assert.Equal(t, http.StatusForbidden, enrollErr.StatusCode())
+
+		// Existing ErrAALNotSatisfied handling (403 vs 401, login hook,
+		// settings error redirect) must keep working via errors.As.
+		var aalErr *session.ErrAALNotSatisfied
+		require.ErrorAs(t, err, &aalErr)
+		assert.Same(t, enrollErr.ErrAALNotSatisfied, aalErr)
+
+		u := x.Must(url.Parse(enrollErr.RedirectTo))
+		assert.Equal(t, "/self-service/settings/browser", u.Path, "enrollment redirects to settings initiation, not login")
+		assert.Empty(t, u.Query().Get("aal"))
+		assert.Equal(t, "https://myapp.com/settings?id=123", u.Query().Get("return_to"))
+		assert.Equal(t, enrollErr.RedirectTo, aalErr.RedirectTo)
+		assert.Equal(t, enrollErr.RedirectTo, enrollErr.Details()["redirect_browser_to"])
+
+		// return_to / login_challenge pass-through mirrors the step-up error.
+		require.NoError(t, enrollErr.PassReturnToAndLoginChallengeParameters("https://myapp.com/?return_to=https%3A%2F%2Fory.sh&login_challenge=abc"))
+		u = x.Must(url.Parse(enrollErr.RedirectTo))
+		assert.Equal(t, "https://ory.sh", u.Query().Get("return_to"))
+		assert.Equal(t, "abc", u.Query().Get("login_challenge"))
+	})
+
+	t.Run("case=available aal1 without identity attached is enrollment", func(t *testing.T) {
+		t.Parallel()
+		s := newSession(t, newAAL1Identity(), identity.CredentialsTypePassword)
+		s.Identity = nil
+		err := reg.SessionManager().DoesSessionSatisfy(ctx, s, "aal2")
+		var enrollErr *session.ErrAAL2EnrollmentRequired
+		require.ErrorAs(t, err, &enrollErr)
+		u := x.Must(url.Parse(enrollErr.RedirectTo))
+		assert.Equal(t, "/self-service/settings/browser", u.Path)
+		assert.Empty(t, u.Query().Get("return_to"))
+	})
+}
+
 func TestFetchFromRequestMinimalExpansion(t *testing.T) {
 	t.Parallel()
 

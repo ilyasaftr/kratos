@@ -14,7 +14,8 @@
       "maxLength": 65536
     },
     "webauthn_register_displayname": {
-      "type": "string"
+      "type": "string",
+      "maxLength": 128
     },
     "webauthn_remove": {
       "type": "string"

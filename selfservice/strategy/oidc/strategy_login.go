@@ -400,6 +400,19 @@ func (s *Strategy) ProcessLogin(ctx context.Context, w http.ResponseWriter, r *h
 				registrationFlow.OrganizationID = loginFlow.OrganizationID
 				registrationFlow.IDToken = loginFlow.IDToken
 				registrationFlow.RawIDTokenNonce = loginFlow.RawIDTokenNonce
+				// Carry the server-issued nonce hash over the conversion so a
+				// resubmitted ID token is checked against the nonce the client
+				// was issued for the login flow, not a fresh one. The converted
+				// flow creation response is not returned to the client, so the
+				// fresh plaintext nonce NewFlow issued for it is dropped. The
+				// nonce was already recorded as used when the login flow
+				// verified the token, so this conversion completes exactly
+				// once and a replay into the registration flow is rejected.
+				registrationFlow.IDTokenNonceHash = loginFlow.IDTokenNonceHash
+				registrationFlow.IDTokenNonce = ""
+				if err := s.d.RegistrationFlowPersister().UpdateRegistrationFlow(ctx, registrationFlow); err != nil {
+					return nil, s.HandleError(ctx, w, r, loginFlow, provider.Config().ID, nil, err)
+				}
 				registrationFlow.TransientPayload = loginFlow.TransientPayload
 				registrationFlow.Active = s.ID()
 				registrationFlow.IdentitySchema = loginFlow.IdentitySchema
@@ -532,7 +545,7 @@ func (s *Strategy) Login(w http.ResponseWriter, r *http.Request, f *login.Flow, 
 	}
 
 	if p.IDToken != "" {
-		claims, err := s.ProcessIDToken(r, provider, p.IDToken, p.IDTokenNonce)
+		claims, err := s.ProcessIDToken(r, provider, p.IDToken, p.IDTokenNonce, f)
 		if err != nil {
 			return nil, s.HandleError(ctx, w, r, f, pid, nil, err)
 		}

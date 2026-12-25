@@ -187,6 +187,13 @@ func (g *ProviderGenericOIDC) verifyMLDSAIDToken(ctx context.Context, raw, alg, 
 	if !slices.ContainsFunc(audiences, func(aud string) bool { return slices.Contains(allowedAudiences, aud) }) {
 		return fail(fmt.Errorf("id_token audience %v does not include client_id %q", audiences, g.config.ClientID))
 	}
+	// OpenID Connect Core 3.1.3.7: with multiple audiences the azp claim
+	// MUST be present, and whenever azp is present it must equal the
+	// client_id. A multi-audience token without azp could have been
+	// minted for another client that shares this provider.
+	if len(audiences) > 1 && registered.Azp == "" {
+		return fail(errors.New("id_token has multiple audiences but no azp claim"))
+	}
 	if registered.Azp != "" && registered.Azp != g.config.ClientID {
 		return fail(fmt.Errorf("id_token azp %q does not match client_id %q", registered.Azp, g.config.ClientID))
 	}

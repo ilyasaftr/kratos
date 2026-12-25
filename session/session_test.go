@@ -419,7 +419,10 @@ func TestSession(t *testing.T) {
 		// `acr` or `amr` claims, so Ory trusts that the upstream IdP
 		// already performed a second factor. Local methods (password,
 		// TOTP, WebAuthn, lookup, recovery) still need to be paired
-		// with an AAL1 entry to reach AAL2.
+		// with an AAL1 entry to reach AAL2. A passkey method tagged
+		// AAL2 (user-verified assertion, see
+		// selfservice.methods.passkey.config.aal2) is the other lone
+		// exception: possession plus user verification in one ceremony.
 		for _, tc := range []struct {
 			d        string
 			methods  []session.AuthenticationMethod
@@ -436,6 +439,13 @@ func TestSession(t *testing.T) {
 				d: "single SAML method with explicit AAL2 is AAL2",
 				methods: []session.AuthenticationMethod{
 					{Method: identity.CredentialsTypeSAML, AAL: identity.AuthenticatorAssuranceLevel2},
+				},
+				expected: identity.AuthenticatorAssuranceLevel2,
+			},
+			{
+				d: "single passkey method with explicit AAL2 is AAL2",
+				methods: []session.AuthenticationMethod{
+					{Method: identity.CredentialsTypePasskey, AAL: identity.AuthenticatorAssuranceLevel2},
 				},
 				expected: identity.AuthenticatorAssuranceLevel2,
 			},
