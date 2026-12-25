@@ -5,7 +5,10 @@ package session
 
 import (
 	"context"
+	"crypto/mldsa"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/dgraph-io/ristretto/v2"
@@ -87,6 +90,15 @@ func (s *Tokenizer) signingKey(ctx context.Context, jwksURL string) (*jose.JSONW
 
 	var set jose.JSONWebKeySet
 	if err := json.Unmarshal(raw, &set); err != nil {
+		// A key whose alg claims ML-DSA-87 but whose key material is a
+		// different type or parameter set (for example an ML-DSA-44 AKP
+		// key relabelled ML-DSA-87) already fails to decode in go-jose,
+		// because the public key does not match the one derived from the
+		// private seed under ML-DSA-87 parameters. Report that as the
+		// key-type mismatch it is instead of a generic decode failure.
+		if mismatch := signingKeyTypeMismatch(raw); mismatch != "" {
+			return nil, errors.WithStack(herodot.ErrBadRequest().WithWrap(err).WithReasonf("%s", mismatch))
+		}
 		return nil, errors.WithStack(herodot.ErrBadRequest().WithWrap(err).WithReasonf("Unable to decode the JSON Web Key Set at the tokenizer jwks_url."))
 	}
 	for i := range set.Keys {
@@ -112,6 +124,17 @@ func (s *Tokenizer) TokenizeSession(ctx context.Context, template string, sessio
 	}
 	if key.Algorithm != "ML-DSA-87" {
 		return errors.WithStack(herodot.ErrBadRequest().WithReasonf("The JSON Web Key must use alg \"ML-DSA-87\" but \"%s\" was given.", key.Algorithm))
+	}
+	// The alg label alone is not trusted: the key material itself must be
+	// an ML-DSA-87 private key. A classical or middle-tier key relabelled
+	// ML-DSA-87 (for example an EC key with alg ML-DSA-87, which go-jose
+	// happily decodes) is rejected fail-closed.
+	priv, ok := key.Key.(*mldsa.PrivateKey)
+	if !ok {
+		return errors.WithStack(herodot.ErrBadRequest().WithReasonf("The JSON Web Key alg \"ML-DSA-87\" does not match the key type %T: session tokenization requires an ML-DSA-87 private key.", key.Key))
+	}
+	if params := priv.PublicKey().Parameters(); params != mldsa.MLDSA87() {
+		return errors.WithStack(herodot.ErrBadRequest().WithReasonf("The JSON Web Key alg \"ML-DSA-87\" does not match the key type %s: session tokenization requires an ML-DSA-87 private key.", params))
 	}
 
 	vm, err := s.r.JsonnetVM(ctx)
@@ -201,4 +224,43 @@ func (s *Tokenizer) TokenizeSession(ctx context.Context, template string, sessio
 	trace.SpanFromContext(ctx).AddEvent(events.NewSessionJWTIssued(ctx, session.ID, session.IdentityID, tpl.TTL))
 	session.Tokenized = result
 	return nil
+}
+
+// signingKeyTypeMismatch inspects the raw JWKS for a private key that
+// claims alg ML-DSA-87 while its key type or public key size says
+// otherwise, and returns a human-readable mismatch reason, or "" if the
+// set contains no such key. It only diagnoses decode failures; keys that
+// decode are checked by type assertion in TokenizeSession.
+func signingKeyTypeMismatch(raw []byte) string {
+	var set struct {
+		Keys []struct {
+			KeyType   string `json:"kty"`
+			Algorithm string `json:"alg"`
+			Public    string `json:"pub"`
+			Private   string `json:"priv"`
+			D         string `json:"d"`
+		} `json:"keys"`
+	}
+	if err := json.Unmarshal(raw, &set); err != nil {
+		return ""
+	}
+	for _, k := range set.Keys {
+		if k.Private == "" && k.D == "" {
+			continue // Public key, not the signing key.
+		}
+		if k.Algorithm != "ML-DSA-87" {
+			return ""
+		}
+		if k.KeyType != "AKP" {
+			return fmt.Sprintf("The JSON Web Key alg \"ML-DSA-87\" does not match the key type %q: session tokenization requires an ML-DSA-87 private key.", k.KeyType)
+		}
+		if k.Public != "" {
+			pub, err := base64.RawURLEncoding.DecodeString(k.Public)
+			if err == nil && len(pub) != mldsa.MLDSA87().PublicKeySize() {
+				return fmt.Sprintf("The JSON Web Key alg \"ML-DSA-87\" does not match the key type: the AKP public key is %d bytes, not the %d bytes of ML-DSA-87.", len(pub), mldsa.MLDSA87().PublicKeySize())
+			}
+		}
+		return ""
+	}
+	return ""
 }

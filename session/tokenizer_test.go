@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/gofrs/uuid"
+	"github.com/ory/herodot"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -134,6 +135,21 @@ func TestTokenizer(t *testing.T) {
 			ctx := setTokenizeConfig(t.Context(), tid, keyFile, "")
 			err := tkn.TokenizeSession(ctx, tid, s)
 			require.Error(t, err)
+		})
+	}
+
+	// A spoofed alg label is not trusted: classical and middle-tier key
+	// material relabelled ML-DSA-87 is rejected with a key-type mismatch
+	// reason. (Rejection fixtures only.)
+	for _, keyFile := range []string{"jwk.es256-spoofed-mldsa87.json", "jwk.mldsa44-spoofed-mldsa87.json"} {
+		t.Run("case=spoofed-alg-"+keyFile, func(t *testing.T) {
+			tid := "spoofed-template"
+			ctx := setTokenizeConfig(t.Context(), tid, keyFile, "")
+			err := tkn.TokenizeSession(ctx, tid, s)
+			var herr *herodot.DefaultError
+			require.ErrorAs(t, err, &herr)
+			assert.Equal(t, 400, herr.CodeField)
+			assert.Contains(t, herr.ReasonField, "does not match the key type")
 		})
 	}
 }
