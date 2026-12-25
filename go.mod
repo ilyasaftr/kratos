@@ -49,7 +49,7 @@ require (
 	github.com/hashicorp/go-retryablehttp v0.7.8
 	github.com/hashicorp/golang-lru/v2 v2.0.7
 	github.com/ian-kent/go-log v0.0.0-20160113211217-5731446c36ab
-	github.com/ilyasaftr/pop/v6 v6.4.2-0.20261224085946-b2e8b972ce7f
+	github.com/ilyasaftr/pop/v6 v6.4.2-0.20261225022626-d0c47ff508d8
 	github.com/jarcoal/httpmock v1.3.1
 	github.com/jmoiron/sqlx v1.4.0
 	github.com/knadh/koanf/parsers/json v0.1.0
