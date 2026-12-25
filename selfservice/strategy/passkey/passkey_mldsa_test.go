@@ -41,9 +41,13 @@ func (u *virtualUser) WebAuthnCredentials() []webauthn.Credential { return u.cre
 var b64url = base64.RawURLEncoding
 
 func virtualClientData(typ string, challenge string) []byte {
+	return virtualClientDataCrossOrigin(typ, challenge, false)
+}
+
+func virtualClientDataCrossOrigin(typ string, challenge string, crossOrigin bool) []byte {
 	b, _ := json.Marshal(map[string]any{
 		"type": typ, "challenge": challenge,
-		"origin": "https://example.com", "crossOrigin": false,
+		"origin": "https://example.com", "crossOrigin": crossOrigin,
 	})
 	return b
 }
@@ -97,12 +101,15 @@ func virtualRegister(t *testing.T, web *webauthn.WebAuthn, u *virtualUser, credI
 	return identity.CredentialFromWebAuthn(cred, true, u.WebAuthnID()), nil
 }
 
-func virtualLogin(t *testing.T, web *webauthn.WebAuthn, u *virtualUser, credID []byte, sign func([]byte) []byte) {
+// virtualAssertionJSON builds a signed assertion response for the given
+// challenge. flags is the raw authenticatorData flags byte (0x01 is user
+// present only, 0x05 is user present and user verified) and crossOrigin
+// is copied into clientDataJSON as a browser would for a cross-origin
+// (embedded) ceremony.
+func virtualAssertionJSON(t *testing.T, challenge string, credID []byte, flags byte, crossOrigin bool, u *virtualUser, sign func([]byte) []byte) []byte {
 	t.Helper()
-	_, session, err := web.BeginLogin(u)
-	require.NoError(t, err)
-	cd := virtualClientData("webauthn.get", session.Challenge)
-	ad := virtualAuthData(0x05, nil, nil)
+	cd := virtualClientDataCrossOrigin("webauthn.get", challenge, crossOrigin)
+	ad := virtualAuthData(flags, nil, nil)
 	cdHash := sha256.Sum256(cd)
 	sig := sign(append(append([]byte{}, ad...), cdHash[:]...))
 	resp, _ := json.Marshal(map[string]any{
@@ -116,10 +123,25 @@ func virtualLogin(t *testing.T, web *webauthn.WebAuthn, u *virtualUser, credID [
 		},
 		"clientExtensionResults": map[string]any{},
 	})
+	return resp
+}
+
+func virtualLoginErr(t *testing.T, web *webauthn.WebAuthn, u *virtualUser, credID []byte, flags byte, crossOrigin bool, sign func([]byte) []byte) error {
+	t.Helper()
+	_, session, err := web.BeginLogin(u)
+	require.NoError(t, err)
+	resp := virtualAssertionJSON(t, session.Challenge, credID, flags, crossOrigin, u, sign)
 	parsed, err := protocol.ParseCredentialRequestResponseBytes(resp)
-	require.NoError(t, err)
+	if err != nil {
+		return err
+	}
 	_, err = web.ValidateLogin(u, *session, parsed)
-	require.NoError(t, err)
+	return err
+}
+
+func virtualLogin(t *testing.T, web *webauthn.WebAuthn, u *virtualUser, credID []byte, sign func([]byte) []byte) {
+	t.Helper()
+	require.NoError(t, virtualLoginErr(t, web, u, credID, 0x05, false, sign))
 }
 
 func TestPasskeyMLDSAAndFallback(t *testing.T) {

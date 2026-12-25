@@ -43,6 +43,13 @@ func (s *Strategy) SettingsStrategyID() string { return s.ID().String() }
 const (
 	InternalContextKeySessionData    = "session_data"
 	InternalContextKeySessionOptions = "session_options"
+	// InternalContextKeyUserVerified records, as a JSON boolean, whether
+	// the assertion validated in this login flow carried the
+	// user-verified flag. It is written explicitly (true or false) after
+	// every successful passkey login validation and read back by
+	// CompletedAuthenticationMethodForFlow in the same flow. It is never
+	// derived from the flags stored on the credential at registration.
+	InternalContextKeyUserVerified = "user_verified"
 )
 
 func (s *Strategy) PopulateSettingsMethod(ctx context.Context, r *http.Request, id *identity.Identity, f *settings.Flow) (err error) {

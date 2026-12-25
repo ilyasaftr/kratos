@@ -976,6 +976,9 @@ continueLogin:
 		}
 
 		method := ss.CompletedAuthenticationMethod(ctx)
+		if flowAware, ok := ss.(FlowAwareStrategy); ok {
+			method = flowAware.CompletedAuthenticationMethodForFlow(ctx, f)
+		}
 		sess.CompletedLoginForMethod(method)
 		i = interim
 		ct = ss.ID()
