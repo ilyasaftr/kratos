@@ -21,7 +21,6 @@ import (
 
 	"github.com/ory/kratos/hydra"
 	"github.com/ory/kratos/identity"
-	"github.com/ory/kratos/schema"
 	"github.com/ory/kratos/selfservice/sessiontokenexchange"
 	"github.com/ory/kratos/ui/node"
 	"github.com/ory/kratos/x/events"
@@ -177,8 +176,9 @@ func (s *ErrorHandler) WriteFlowError(w http.ResponseWriter, r *http.Request, f 
 		return
 	}
 
-	if throttled := new(schema.LoginThrottledError); errors.As(err, &throttled) {
-		w.Header().Set("Retry-After", strconv.Itoa(throttled.RetryAfterSeconds()))
+	var retryAfter interface{ RetryAfterSeconds() int }
+	if errors.As(err, &retryAfter) {
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter.RetryAfterSeconds()))
 	}
 
 	f.UI.ResetMessages()

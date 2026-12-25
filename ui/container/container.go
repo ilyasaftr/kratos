@@ -196,9 +196,9 @@ func (c *Container) ParseError(group node.UiNodeGroup, err error) error {
 				return nil
 			}
 			return err
-		case text.ErrIDLoginThrottled:
+		case text.ErrIDLoginThrottled, text.ErrIDHashingBusy:
 			// The throttled error embeds a schema.ValidationError carrying
-			// message 4010012; surface it on the form instead of forwarding
+			// message 4010012/4010013; surface it on the form instead of forwarding
 			// to the error page. API clients still get HTTP 429 from the
 			// error's status code in the flow error handler.
 			if ve := new(schema.ValidationError); errors.As(err, &ve) {

@@ -140,13 +140,19 @@ func getPasswordHashFromCredential(creds map[identity.CredentialsType]identity.C
 // This is helpful to a user, e.g. in the case of a password leak: they want to change their password,
 // and unknowingly set the new password to be the same as the old one (that leaked). We force them to
 // set a different password in that case.
-func isNewPasswordSameAsOld(ctx context.Context, oldHashedPassword string, newPassword string) bool {
+func isNewPasswordSameAsOld(ctx context.Context, oldHashedPassword string, newPassword string) (bool, error) {
 	if oldHashedPassword == "" {
-		return false
+		return false, nil
 	}
 
 	// `hash.Compare` returns `nil` on 'success' i.e. old and new are the same.
-	return hash.Compare(ctx, []byte(newPassword), []byte(oldHashedPassword)) == nil
+	err := hash.Compare(ctx, []byte(newPassword), []byte(oldHashedPassword))
+	if errors.Is(err, hash.ErrHashingBusy) {
+		// Capacity rejection: the comparison never ran, so sameness is
+		// unknown. Surface it instead of silently allowing the change.
+		return false, err
+	}
+	return err == nil, nil
 }
 
 func (s *Strategy) continueSettingsFlow(ctx context.Context, r *http.Request, ctxUpdate *settings.UpdateContext, p updateSettingsFlowWithPasswordMethod) error {
@@ -187,7 +193,11 @@ func (s *Strategy) continueSettingsFlow(ctx context.Context, r *http.Request, ct
 		return err
 	})
 	g.Go(func() error {
-		if isNewPasswordSameAsOld(ctx, oldHashedPassword, p.Password) {
+		same, err := isNewPasswordSameAsOld(ctx, oldHashedPassword, p.Password)
+		if err != nil {
+			return err
+		}
+		if same {
 			return schema.NewPasswordPolicyViolationError("#/password", text.NewErrorValidationPasswordNewSameAsOld())
 		}
 		return nil
@@ -201,6 +211,9 @@ func (s *Strategy) continueSettingsFlow(ctx context.Context, r *http.Request, ct
 		return s.validateCredentials(ctx, i, p.Password)
 	})
 	if err := g.Wait(); err != nil {
+		if errors.Is(err, hash.ErrHashingBusy) {
+			return schema.NewHashingBusyError()
+		}
 		return err
 	}
 

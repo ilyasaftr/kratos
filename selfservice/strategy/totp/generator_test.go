@@ -43,6 +43,7 @@ func TestGenerator(t *testing.T) {
 	t.Run("pinned to HMAC-SHA-512 with a 64-byte secret", func(t *testing.T) {
 		key, err := totp.NewKey(t.Context(), "foo", reg)
 		require.NoError(t, err)
+		assert.Equal(t, otp.AlgorithmSHA512, totp.Algorithm, "CNSA guard: TOTP stays HMAC-SHA-512")
 		assert.Equal(t, otp.AlgorithmSHA512, key.Algorithm())
 		assert.Contains(t, key.URL(), "algorithm=SHA512")
 		secret, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(key.Secret())

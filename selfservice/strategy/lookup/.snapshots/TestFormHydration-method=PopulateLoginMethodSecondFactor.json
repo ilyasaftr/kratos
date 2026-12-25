@@ -13,6 +13,24 @@
     "meta": {}
   },
   {
+    "type": "text",
+    "group": "lookup_secret",
+    "attributes": {
+      "text": {
+        "id": 1050025,
+        "text": "You have 8 backup recovery codes remaining.",
+        "type": "info",
+        "context": {
+          "lookup_secret_remaining": 8
+        }
+      },
+      "id": "lookup_secret_remaining",
+      "node_type": "text"
+    },
+    "messages": [],
+    "meta": {}
+  },
+  {
     "type": "input",
     "group": "lookup_secret",
     "attributes": {

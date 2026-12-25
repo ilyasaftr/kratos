@@ -233,3 +233,18 @@ func NewInfoSelfServiceSettingsAAL2EnrollmentRequired() *Message {
 		Type: Info,
 	}
 }
+
+// NewInfoSelfServiceSettingsLookupSecretRemaining reports how many backup
+// recovery codes are still unused (upstream v26.4.17, message 1050025).
+// The count rides in the context as lookup_secret_remaining so UIs can
+// render it without parsing the text.
+func NewInfoSelfServiceSettingsLookupSecretRemaining(remaining int) *Message {
+	return &Message{
+		ID:   InfoSelfServiceSettingsLookupSecretRemaining,
+		Text: fmt.Sprintf("You have %d backup recovery codes remaining.", remaining),
+		Type: Info,
+		Context: context(map[string]any{
+			"lookup_secret_remaining": remaining,
+		}),
+	}
+}

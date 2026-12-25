@@ -84,6 +84,7 @@ const (
 	InfoSelfServiceSettingsDeviceAuthnNonce
 	InfoSelfServiceSettingsManagedByOrganization
 	InfoSelfServiceSettingsAAL2EnrollmentRequired // 1050024
+	InfoSelfServiceSettingsLookupSecretRemaining  // 1050025
 )
 
 const (
@@ -192,6 +193,7 @@ const (
 	ErrorValidationLoginAddressUnknown                                  // 4010010
 	ErrorValidationIdentityDisabled                                     // 4010011
 	ErrorValidationLoginThrottled                                       // 4010012
+	ErrorValidationHashingBusy                                          // 4010013
 )
 
 const (

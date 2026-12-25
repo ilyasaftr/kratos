@@ -25,6 +25,7 @@ const (
 	ErrIDIdentityDisabled       = "identity_disabled"
 	ErrIDLoginThrottled         = "login_throttled"
 	ErrIDWebhookFlowInterrupted = "webhook_flow_interrupted"
+	ErrIDHashingBusy            = "hashing_busy"
 
 	ErrIDCSRF = "security_csrf_violation"
 )

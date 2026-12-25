@@ -323,6 +323,23 @@ func NewErrorValidationIdentityDisabled() *Message {
 	}
 }
 
+// NewErrorValidationHashingBusy is shown when password hashing capacity
+// (hashers.memory_limit) stayed exhausted for the whole wait window and
+// the request was rejected with 429 instead of being treated as a failed
+// credential check.
+func NewErrorValidationHashingBusy(retryAfterSeconds int) *Message {
+	return &Message{
+		ID:   ErrorValidationHashingBusy,
+		Text: fmt.Sprintf("Sign-in is busy right now. Please try again in %d seconds.", retryAfterSeconds),
+		Type: Error,
+		Context: context(map[string]any{
+			"retry_after":   retryAfterSeconds,
+			"retry_at":      time.Now().UTC().Add(time.Duration(retryAfterSeconds) * time.Second),
+			"retry_at_unix": time.Now().UTC().Add(time.Duration(retryAfterSeconds) * time.Second).Unix(),
+		}),
+	}
+}
+
 func NewErrorValidationLoginThrottled(retryAfterSeconds int) *Message {
 	return &Message{
 		ID:   ErrorValidationLoginThrottled,

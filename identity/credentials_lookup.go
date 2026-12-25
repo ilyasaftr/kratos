@@ -6,6 +6,7 @@ package identity
 import (
 	"crypto/sha512"
 	"encoding/hex"
+	"time"
 
 	"github.com/ory/kratos/text"
 	"github.com/ory/kratos/ui/node"
@@ -17,6 +18,19 @@ import (
 type CredentialsLookupConfig struct {
 	// List of recovery codes
 	RecoveryCodes []RecoveryCode `json:"recovery_codes"`
+}
+
+// RemainingRecoveryCodes counts the backup recovery codes that have not
+// been used yet. Surfaced in settings and login flows as message 1050025
+// (lookup_secret_remaining) so users can regenerate before running out.
+func (c *CredentialsLookupConfig) RemainingRecoveryCodes() int {
+	remaining := 0
+	for _, code := range c.RecoveryCodes {
+		if time.Time(code.UsedAt).IsZero() {
+			remaining++
+		}
+	}
+	return remaining
 }
 
 // HashRecoveryCode returns the SHA-512 hex digest under which a lookup

@@ -35,3 +35,23 @@ func TestLoginThrottledErrorShape(t *testing.T) {
 	require.Len(t, c.Messages, 1)
 	assert.EqualValues(t, 4010012, c.Messages[0].ID)
 }
+
+func TestHashingBusyErrorShape(t *testing.T) {
+	err := schema.NewHashingBusyError()
+	var be *schema.HashingBusyError
+	require.True(t, errors.As(err, &be))
+	assert.Equal(t, http.StatusTooManyRequests, be.StatusCode())
+	assert.Equal(t, "hashing_busy", be.ID())
+	assert.Equal(t, 5, be.RetryAfterSeconds())
+	require.Len(t, be.Messages, 1)
+	assert.EqualValues(t, 4010013, be.Messages[0].ID)
+
+	// Distinct from throttling: no failed attempt happened.
+	var te *schema.LoginThrottledError
+	assert.False(t, errors.As(err, &te))
+
+	c := container.New("post")
+	require.NoError(t, c.ParseError(node.PasswordGroup, err))
+	require.Len(t, c.Messages, 1)
+	assert.EqualValues(t, 4010013, c.Messages[0].ID)
+}
