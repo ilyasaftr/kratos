@@ -354,6 +354,35 @@ func NewValidationListError(errs []*ValidationError) error {
 	return errors.WithStack(&ValidationListError{Validations: errs})
 }
 
+// WebhookInterruptError is returned when a can_interrupt webhook rejects a
+// flow with validation messages. It carries HTTP 400 and error id
+// webhook_flow_interrupted for API clients, and the webhook's messages for
+// browser flows via the embedded validations. Without the status/id the
+// messages were dropped: flow-creation handlers rendered a 404/500 instead.
+type WebhookInterruptError struct {
+	Validations []*ValidationError
+}
+
+func (e *WebhookInterruptError) Error() string {
+	return (&ValidationListError{Validations: e.Validations}).Error()
+}
+func (e *WebhookInterruptError) StatusCode() int { return http.StatusBadRequest }
+func (e *WebhookInterruptError) ID() string      { return text.ErrIDWebhookFlowInterrupted }
+func (e *WebhookInterruptError) Reason() string {
+	for _, v := range e.Validations {
+		for i := range v.Messages {
+			if v.Messages[i].Text != "" {
+				return v.Messages[i].Text
+			}
+		}
+	}
+	return "the flow was interrupted by a webhook"
+}
+
+func NewWebhookInterruptError(errs []*ValidationError) error {
+	return errors.WithStack(&WebhookInterruptError{Validations: errs})
+}
+
 func NewNoWebAuthnCredentials() error {
 	return errors.WithStack(&ValidationError{
 		ValidationError: &jsonschema.ValidationError{

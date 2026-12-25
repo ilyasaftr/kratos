@@ -22,8 +22,9 @@ const (
 	ErrIDRedirectURLNotAllowed       = "self_service_flow_return_to_forbidden"
 	ErrIDInitiatedBySomeoneElse      = "security_identity_mismatch"
 
-	ErrIDIdentityDisabled = "identity_disabled"
-	ErrIDLoginThrottled   = "login_throttled"
+	ErrIDIdentityDisabled       = "identity_disabled"
+	ErrIDLoginThrottled         = "login_throttled"
+	ErrIDWebhookFlowInterrupted = "webhook_flow_interrupted"
 
 	ErrIDCSRF = "security_csrf_violation"
 )

@@ -445,7 +445,7 @@ func TestWebHooks(t *testing.T) {
 		}`,
 	)
 
-	webhookError := schema.NewValidationListError([]*schema.ValidationError{schema.NewHookValidationError("#/traits/username", "a webhook target returned an error", text.Messages{{ID: 1234, Type: "info", Text: "error message"}})})
+	webhookError := schema.NewWebhookInterruptError([]*schema.ValidationError{schema.NewHookValidationError("#/traits/username", "a webhook target returned an error", text.Messages{{ID: 1234, Type: "info", Text: "error message"}})})
 	for _, tc := range []struct {
 		uc              string
 		callWebHook     func(wh *hook.WebHook, req *http.Request, f flow.Flow, s *session.Session) error
@@ -1513,4 +1513,50 @@ func TestRemoveDisallowedHeaders(t *testing.T) {
 		require.True(t, present)
 		require.Equal(t, []string{"text/html"}, h)
 	})
+}
+
+func TestLoginFailureWebHook(t *testing.T) {
+	t.Parallel()
+	_, reg := pkg.NewFastRegistryWithMocks(t)
+	logger := logrusx.New("kratos", "test")
+	whDeps := newWebHookDeps(t, logger, reg)
+
+	req := &http.Request{
+		Header: map[string][]string{},
+		Host:   "www.ory.com",
+		TLS:    new(tls.ConnectionState),
+		URL:    &url.URL{Path: "/self-service/login"},
+		Method: http.MethodPost,
+	}
+	f := &login.Flow{ID: x.NewUUID()}
+
+	received := make(chan []byte, 1)
+	webhookReceiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		received <- body
+		// Even a failing receiver must not surface an error: the
+		// failure webhook is background-only.
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(webhookReceiver.Close)
+
+	wh := hook.NewWebHook(whDeps, &request.Config{
+		URL:          webhookReceiver.URL,
+		Method:       "POST",
+		TemplateURI:  "file://stub/failure_body.jsonnet",
+		CanInterrupt: true, // must be ignored for failure hooks
+	})
+	err := wh.ExecuteLoginFailureHook(nil, req, f, identity.CredentialsTypePassword, schema.NewLoginThrottledError(time.Minute))
+	require.NoError(t, err)
+
+	select {
+	case body := <-received:
+		assert.Equal(t, f.ID.String(), gjson.GetBytes(body, "flow_id").String())
+		assert.Equal(t, "password", gjson.GetBytes(body, "failure.credentials_type").String())
+		assert.Equal(t, "login_throttled", gjson.GetBytes(body, "failure.error_id").String())
+		assert.Equal(t, int64(http.StatusTooManyRequests), gjson.GetBytes(body, "failure.status_code").Int())
+		assert.NotEmpty(t, gjson.GetBytes(body, "failure.reason").String())
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for login failure webhook")
+	}
 }
