@@ -14,6 +14,7 @@ const (
 	LookupRegenerate = "lookup_secret_regenerate"
 	LookupDisable    = "lookup_secret_disable"
 	LookupCodes      = "lookup_secret_codes"
+	LookupRemaining  = "lookup_secret_remaining"
 	LookupConfirm    = "lookup_secret_confirm"
 	LookupCodeEnter  = "lookup_secret"
 )

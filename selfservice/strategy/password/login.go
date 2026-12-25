@@ -115,6 +115,11 @@ func (s *Strategy) Login(w http.ResponseWriter, r *http.Request, f *login.Flow, 
 		}
 	} else {
 		if err := hash.Compare(ctx, []byte(p.Password), []byte(o.HashedPassword)); err != nil {
+			if errors.Is(err, hash.ErrHashingBusy) {
+				// Capacity rejection, not a credential check: do not count
+				// it as a brute-force failure and surface 429 + Retry-After.
+				return nil, s.handleLoginError(r, f, p, schema.NewHashingBusyError())
+			}
 			s.d.BruteForceProtector().RecordFirstFactorFailure(bfCfg, identifier, bfIP)
 			return nil, s.handleLoginError(r, f, p, errors.WithStack(x.WrapWithIdentityIDError(schema.NewInvalidCredentialsError(), i.ID)))
 		}

@@ -35,6 +35,7 @@ import (
 // unit-testing HookExecutor.ApplyPendingTraitsChange. Subtests mutate the
 // PTC before calling ApplyPendingTraitsChange to exercise specific guard paths.
 type applyPTCFixture struct {
+	conf     *config.Config
 	reg      *driver.RegistryDefault
 	identity *identity.Identity
 	sess     *session.Session
@@ -110,6 +111,7 @@ func newApplyPTCFixture(t *testing.T) *applyPTCFixture {
 	require.NoError(t, reg.PendingTraitsChangePersister().CreatePendingTraitsChange(ctx, ptc))
 
 	return &applyPTCFixture{
+		conf:     conf,
 		reg:      reg,
 		identity: i,
 		sess:     sess,
@@ -286,4 +288,66 @@ func TestApplyPendingTraitsChange_WebhookReceivesOriginFlow(t *testing.T) {
 		"webhook payload should contain the real origin settings flow ID")
 	assert.Contains(t, string(receivedBody), "http://localhost/settings?origin=real",
 		"webhook payload should contain the real origin settings flow RequestURL")
+}
+
+// enableCodeMFA turns on code second-factor codes with the
+// missing-credential fallback, so the fixture identity's verifiable
+// address receives 2FA codes without a code credential in the schema.
+func (fx *applyPTCFixture) enableCodeMFA(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	fx.conf.MustSet(ctx, config.ViperKeySelfServiceStrategyConfig+".code.mfa_enabled", true)
+	fx.conf.MustSet(ctx, config.ViperKeyCodeConfigMissingCredentialFallbackEnabled, true)
+}
+
+func (fx *applyPTCFixture) applyAndReloadSession(t *testing.T) *session.Session {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/verify", nil)
+	rw := httptest.NewRecorder()
+	_, err := fx.reg.SettingsHookExecutor().ApplyPendingTraitsChange(req.Context(), rw, req, fx.ptc)
+	require.NoError(t, err)
+	sess, err := fx.reg.SessionPersister().GetSession(context.Background(), fx.sess.ID, session.ExpandNothing)
+	require.NoError(t, err)
+	return sess
+}
+
+// Verifying a new address that receives 2FA codes raises an AAL1
+// password session to AAL2.
+func TestApplyPendingTraitsChange_RaisesAAL2ForCodeAddress(t *testing.T) {
+	t.Parallel()
+	fx := newApplyPTCFixture(t)
+	fx.enableCodeMFA(t)
+
+	sess := fx.applyAndReloadSession(t)
+	assert.Equal(t, identity.AuthenticatorAssuranceLevel2, sess.AuthenticatorAssuranceLevel)
+	assert.True(t, sess.AuthenticatedVia(identity.CredentialsTypeCodeAuth))
+}
+
+// Same-channel first factor excluded: a session whose first factor was
+// itself a code does not gain AAL2 by verifying another code address.
+func TestApplyPendingTraitsChange_NoRaiseForCodeFirstFactor(t *testing.T) {
+	t.Parallel()
+	fx := newApplyPTCFixture(t)
+	fx.enableCodeMFA(t)
+	ctx := context.Background()
+	fx.sess.AMR = session.AuthenticationMethods{{
+		Method:      identity.CredentialsTypeCodeAuth,
+		AAL:         identity.AuthenticatorAssuranceLevel1,
+		CompletedAt: time.Now().UTC(),
+	}}
+	fx.sess.SetAuthenticatorAssuranceLevel()
+	require.NoError(t, fx.reg.SessionPersister().UpsertSession(ctx, fx.sess))
+
+	sess := fx.applyAndReloadSession(t)
+	assert.Equal(t, identity.AuthenticatorAssuranceLevel1, sess.AuthenticatorAssuranceLevel)
+}
+
+// With code MFA disabled the address receives no 2FA codes, so
+// verification does not raise AAL.
+func TestApplyPendingTraitsChange_NoRaiseWhenCodeMFADisabled(t *testing.T) {
+	t.Parallel()
+	fx := newApplyPTCFixture(t)
+
+	sess := fx.applyAndReloadSession(t)
+	assert.Equal(t, identity.AuthenticatorAssuranceLevel1, sess.AuthenticatorAssuranceLevel)
 }

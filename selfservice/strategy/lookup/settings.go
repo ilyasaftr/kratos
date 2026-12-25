@@ -291,6 +291,22 @@ func (s *Strategy) identityHasLookup(ctx context.Context, id *identity.Identity)
 	return count > 0, nil
 }
 
+// remainingLookupCodes counts unused backup codes from the identity's
+// lookup credential. The credential config must already be hydrated
+// (identityHasLookup does that); a missing or undecodable config is an
+// error so callers can skip the node instead of showing a wrong count.
+func (s *Strategy) remainingLookupCodes(id *identity.Identity) (int, error) {
+	cred, ok := id.GetCredentials(s.ID())
+	if !ok || len(cred.Config) == 0 {
+		return 0, errors.New("no lookup credential")
+	}
+	var conf identity.CredentialsLookupConfig
+	if err := json.Unmarshal(cred.Config, &conf); err != nil {
+		return 0, errors.WithStack(err)
+	}
+	return conf.RemainingRecoveryCodes(), nil
+}
+
 func (s *Strategy) PopulateSettingsMethod(ctx context.Context, r *http.Request, id *identity.Identity, f *settings.Flow) (err error) {
 	ctx, span := s.d.Tracer(ctx).Tracer().Start(ctx, "selfservice.strategy.lookup.Strategy.PopulateSettingsMethod")
 	defer otelx.End(span, &err)
@@ -302,6 +318,9 @@ func (s *Strategy) PopulateSettingsMethod(ctx context.Context, r *http.Request, 
 	}
 
 	if hasLookup {
+		if remaining, err := s.remainingLookupCodes(id); err == nil {
+			f.UI.Nodes.Upsert(NewRemainingLookupNode(remaining))
+		}
 		f.UI.Nodes.Upsert(NewRegenerateLookupNode())
 		f.UI.Nodes.Upsert(NewDisableLookupNode())
 	} else {

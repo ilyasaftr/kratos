@@ -46,13 +46,15 @@ func (s *Strategy) PopulateLoginMethod(r *http.Request, requestedAAL identity.Au
 		return err
 	}
 
-	_, ok := id.GetCredentials(s.ID())
-	if !ok {
+	if _, ok := id.GetCredentials(s.ID()); !ok {
 		// Identity has no lookup codes
 		return nil
 	}
 
 	sr.UI.SetCSRF(s.d.GenerateCSRFToken(r))
+	if remaining, err := s.remainingLookupCodes(id); err == nil {
+		sr.UI.SetNode(NewRemainingLookupNode(remaining))
+	}
 	sr.UI.SetNode(node.NewInputField(node.LookupCodeEnter, "", node.LookupGroup, node.InputAttributeTypeText, node.WithRequiredInputAttribute).WithMetaLabel(text.NewInfoLoginLookupLabel()))
 	sr.UI.GetNodes().Append(node.NewInputField("method", s.ID(), node.LookupGroup, node.InputAttributeTypeSubmit).WithMetaLabel(text.NewInfoLoginLookup()))
 

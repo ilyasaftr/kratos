@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	stderrors "errors"
@@ -486,6 +487,22 @@ func (e *HookExecutor) ApplyPendingTraitsChange(
 		}
 
 		i = updated
+
+		// Verifying the new address proves control of it. When that
+		// address receives second-factor codes, the proof is a second
+		// factor and raises the session to AAL2 (upstream v26.4.32),
+		// unless the first factor already came over the same code
+		// channel. The raise is persisted in this transaction so the
+		// address change and the AAL change commit together.
+		if e.shouldRaiseAAL2ForVerifiedAddress(ctx, s, ptc) {
+			s.CompletedLoginFor(identity.CredentialsTypeCodeAuth, identity.AuthenticatorAssuranceLevel2)
+			s.AuthenticatedAt = time.Now().UTC()
+			s.SetAuthenticatorAssuranceLevel()
+			if err := e.d.SessionPersister().UpsertSession(ctx, s); err != nil {
+				return err
+			}
+		}
+
 		// Keep Session.Identity in sync so post-persist webhook templates render the committed traits and the newly-verified address.
 		// TODO: pointer aliasing could cause issues if a downstream hook implementation modifies the identity in-place instead of treating it as immutable. We should either enforce immutability or document this behavior.
 		sess.Identity = updated
@@ -536,6 +553,71 @@ func (e *HookExecutor) ApplyPendingTraitsChange(
 	}
 
 	return i, nil
+}
+
+// shouldRaiseAAL2ForVerifiedAddress reports whether completing
+// verify_new_address for ptc's address counts as a second factor for
+// session s. All of these must hold:
+//
+//   - code MFA is enabled, so addresses actually receive 2FA codes;
+//   - the new address is one of the identity's code addresses (or, with
+//     the missing-credential fallback on, a verifiable address);
+//   - the session is AAL1 with a first factor that did not itself come
+//     over a code/recovery channel (same-channel first factor excluded:
+//     AMR does not record the address, so any code first factor excludes
+//     the raise conservatively).
+func (e *HookExecutor) shouldRaiseAAL2ForVerifiedAddress(ctx context.Context, s *session.Session, ptc *identity.PendingTraitsChange) bool {
+	if !e.d.Config().SelfServiceCodeStrategy(ctx).MFAEnabled {
+		return false
+	}
+	if s.AuthenticatorAssuranceLevel == identity.AuthenticatorAssuranceLevel2 {
+		return false
+	}
+	hasFirstFactor := false
+	for _, amr := range s.AMR {
+		if amr.AAL != identity.AuthenticatorAssuranceLevel1 {
+			continue
+		}
+		switch amr.Method {
+		case identity.CredentialsTypeCodeAuth,
+			identity.CredentialsTypeRecoveryCode,
+			identity.CredentialsTypeRecoveryLink:
+			return false
+		default:
+			hasFirstFactor = true
+		}
+	}
+	if !hasFirstFactor {
+		return false
+	}
+
+	confidential, err := e.d.PrivilegedIdentityPool().GetIdentityConfidential(ctx, ptc.IdentityID)
+	if err != nil {
+		return false
+	}
+	if cred, ok := confidential.GetCredentials(identity.CredentialsTypeCodeAuth); ok && len(cred.Config) > 0 {
+		var conf identity.CredentialsCode
+		if err := json.Unmarshal(cred.Config, &conf); err == nil {
+			for _, addr := range conf.Addresses {
+				if string(addr.Channel) == ptc.NewAddressVia &&
+					strings.EqualFold(addr.Address, ptc.NewAddressValue) {
+					return true
+				}
+			}
+			if len(conf.Addresses) > 0 {
+				return false
+			}
+		}
+	}
+	if !e.d.Config().SelfServiceCodeMethodMissingCredentialFallbackEnabled(ctx) {
+		return false
+	}
+	for _, addr := range confidential.VerifiableAddresses {
+		if addr.Via == ptc.NewAddressVia && strings.EqualFold(addr.Value, ptc.NewAddressValue) {
+			return true
+		}
+	}
+	return false
 }
 
 func (e *HookExecutor) PreSettingsHook(ctx context.Context, w http.ResponseWriter, r *http.Request, a *Flow, s *session.Session) (err error) {

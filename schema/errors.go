@@ -448,6 +448,48 @@ func (e *LoginThrottledError) RetryAfterSeconds() int {
 	return seconds
 }
 
+// HashingBusyError is returned when password hashing capacity
+// (hashers.memory_limit) stayed exhausted for the whole wait window.
+// It carries HTTP 429 and error id hashing_busy for API clients and UI
+// message 4010013 for browser flows. It is deliberately distinct from
+// LoginThrottledError: the credential was never checked, so it must not
+// count as a failed attempt and the message must not imply one.
+type HashingBusyError struct {
+	RetryAfter time.Duration
+	*ValidationError
+}
+
+func (e *HashingBusyError) StatusCode() int { return http.StatusTooManyRequests }
+func (e *HashingBusyError) ID() string      { return text.ErrIDHashingBusy }
+func (e *HashingBusyError) Reason() string  { return e.Message }
+func (e *HashingBusyError) Unwrap() error   { return e.ValidationError }
+
+// RetryAfterSeconds is the ceil of the remaining delay, at least 1.
+func (e *HashingBusyError) RetryAfterSeconds() int {
+	seconds := int(e.RetryAfter.Round(time.Second).Seconds())
+	if seconds < 1 {
+		seconds = 1
+	}
+	return seconds
+}
+
+// HashingBusyRetryAfter is the suggested client retry delay. The hashing
+// limiter already waited its full window before rejecting, so a short
+// fixed delay is enough for capacity to drain.
+const HashingBusyRetryAfter = 5 * time.Second
+
+func NewHashingBusyError() error {
+	e := &HashingBusyError{RetryAfter: HashingBusyRetryAfter}
+	e.ValidationError = &ValidationError{
+		ValidationError: &jsonschema.ValidationError{
+			Message:     "password hashing capacity exhausted, please try again later",
+			InstancePtr: "#/",
+		},
+		Messages: new(text.Messages).Add(text.NewErrorValidationHashingBusy(e.RetryAfterSeconds())),
+	}
+	return errors.WithStack(e)
+}
+
 func NewLoginThrottledError(retryAfter time.Duration) error {
 	e := &LoginThrottledError{RetryAfter: retryAfter}
 	e.ValidationError = &ValidationError{

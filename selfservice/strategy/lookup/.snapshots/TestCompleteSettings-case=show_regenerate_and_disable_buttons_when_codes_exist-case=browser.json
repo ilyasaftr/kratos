@@ -33,6 +33,24 @@
   },
   {
     "attributes": {
+      "id": "lookup_secret_remaining",
+      "node_type": "text",
+      "text": {
+        "context": {
+          "lookup_secret_remaining": 8
+        },
+        "id": 1050025,
+        "text": "You have 8 backup recovery codes remaining.",
+        "type": "info"
+      }
+    },
+    "group": "lookup_secret",
+    "messages": [],
+    "meta": {},
+    "type": "text"
+  },
+  {
+    "attributes": {
       "disabled": false,
       "name": "lookup_secret_disable",
       "node_type": "input",

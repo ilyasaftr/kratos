@@ -18,6 +18,7 @@ import (
 	"github.com/pkg/errors"
 
 	"github.com/ory/herodot"
+	"github.com/ory/kratos/hash"
 	"github.com/ory/kratos/identity"
 	"github.com/ory/kratos/schema"
 	"github.com/ory/kratos/selfservice/flow"
@@ -149,6 +150,9 @@ func (s *Strategy) Register(_ http.ResponseWriter, r *http.Request, f *registrat
 
 	select {
 	case err := <-errC:
+		if errors.Is(err, hash.ErrHashingBusy) {
+			return s.handleRegistrationError(r, f, p, schema.NewHashingBusyError())
+		}
 		return s.handleRegistrationError(r, f, p, err)
 	case h := <-hpw:
 		co, err := json.Marshal(&identity.CredentialsPassword{HashedPassword: string(h)})

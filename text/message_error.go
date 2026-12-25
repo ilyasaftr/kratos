@@ -24,6 +24,7 @@ const (
 
 	ErrIDIdentityDisabled = "identity_disabled"
 	ErrIDLoginThrottled   = "login_throttled"
+	ErrIDHashingBusy      = "hashing_busy"
 
 	ErrIDCSRF = "security_csrf_violation"
 )

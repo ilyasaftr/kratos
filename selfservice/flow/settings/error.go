@@ -7,6 +7,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"strconv"
 
 	"github.com/gofrs/uuid"
 	"github.com/pkg/errors"
@@ -159,6 +160,11 @@ func (s *ErrorHandler) WriteFlowError(
 		WithError(err).
 		WithRequest(r).
 		WithField("settings_flow", f.ToLoggerField())
+
+	var retryAfter interface{ RetryAfterSeconds() int }
+	if errors.As(err, &retryAfter) {
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter.RetryAfterSeconds()))
+	}
 
 	logger.Info("Encountered self-service settings error.")
 

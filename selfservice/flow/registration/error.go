@@ -5,6 +5,7 @@ package registration
 
 import (
 	"net/http"
+	"strconv"
 
 	"github.com/gofrs/uuid"
 	"go.opentelemetry.io/otel/attribute"
@@ -107,6 +108,11 @@ func (s *ErrorHandler) WriteFlowError(
 
 	if dup := new(identity.ErrDuplicateCredentials); errors.As(err, &dup) {
 		err = schema.NewDuplicateCredentialsError(dup)
+	}
+
+	var retryAfter interface{ RetryAfterSeconds() int }
+	if errors.As(err, &retryAfter) {
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter.RetryAfterSeconds()))
 	}
 
 	logger := s.d.Logger().
