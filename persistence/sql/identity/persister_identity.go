@@ -1834,6 +1834,18 @@ func (p *IdentityPersister) UpdateIdentity(ctx context.Context, i *identity.Iden
 		// state on the returned identity instead of the in-memory copy.
 		maps.Copy(updatedCreds, excludedCreds)
 		i.Credentials = updatedCreds
+
+		// Deactivation revokes all sessions in the same transaction
+		// (upstream v26.4.3): an inactive identity must not keep usable
+		// sessions, and reactivation requires a fresh login.
+		if i.State == identity.StateInactive {
+			if _, err := tx.RawQuery(
+				"UPDATE sessions SET active = false WHERE identity_id = ? AND nid = ? AND active = true",
+				i.ID, p.NetworkID(ctx),
+			).ExecWithCount(); err != nil {
+				return sqlcon.HandleError(err)
+			}
+		}
 		return nil
 	})); err != nil {
 		return err

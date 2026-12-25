@@ -45,6 +45,11 @@ func Compare(ctx context.Context, password, hash []byte) (err error) {
 	if err != nil {
 		return err
 	}
+	release, err := acquireHashSlot(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	actual, err := pbkdf2.Key(sha512.New, string(password), salt, int(p.Iterations), int(p.KeyLength))
 	if err != nil {
 		return errors.WithStack(err)
