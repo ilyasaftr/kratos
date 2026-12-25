@@ -208,7 +208,7 @@ func (m *RegistryDefault) RegisterPublicRoutes(ctx context.Context, router *http
 	m.VerificationHandler().RegisterPublicRoutes(router)
 
 	m.HealthHandler(ctx).SetHealthRoutes(router, false)
-	webauthnx.RegisterWebauthnRoute(router)
+	webauthnx.RegisterWebauthnRoute(router, m)
 
 	for _, s := range m.selfServiceStrategies() {
 		s, ok := s.(x.PublicHandler)
