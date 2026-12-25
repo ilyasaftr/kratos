@@ -45,8 +45,8 @@ func registerES256VirtualCredential(t *testing.T, web *webauthn.WebAuthn, u *vir
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 	x, y := make([]byte, 32), make([]byte, 32)
-	priv.PublicKey.X.FillBytes(x)
-	priv.PublicKey.Y.FillBytes(y)
+	priv.X.FillBytes(x)
+	priv.Y.FillBytes(y)
 	coseKey, err := cbor.Marshal(map[int64]any{1: 2, 3: -7, -1: 1, -2: x, -3: y})
 	require.NoError(t, err)
 

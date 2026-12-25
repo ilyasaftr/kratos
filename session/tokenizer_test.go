@@ -13,9 +13,10 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/gofrs/uuid"
-	"github.com/ory/herodot"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ory/herodot"
 
 	"github.com/ory/kratos/driver/config"
 	"github.com/ory/kratos/identity"
