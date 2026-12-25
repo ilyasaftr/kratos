@@ -49,6 +49,7 @@ import (
 var _ interface {
 	login.PreHookExecutor
 	login.PostHookExecutor
+	login.FailureHookExecutor
 
 	registration.PostHookPostPersistExecutor
 	registration.PostHookPrePersistExecutor
@@ -88,6 +89,12 @@ type (
 		RequestCookies map[string]string  `json:"request_cookies"`
 		Identity       *identity.Identity `json:"identity,omitempty"`
 		Session        *session.Session   `json:"session,omitempty"`
+		// Failure is set only for login failure webhooks. It carries no
+		// credentials and no matched identity: the error handler that
+		// dispatches it does not know which identity (if any) matched,
+		// which also avoids leaking account existence to the receiver
+		// beyond what the flow itself contains.
+		Failure *loginFailure `json:"failure,omitempty"`
 	}
 
 	WebHook struct {
@@ -122,6 +129,17 @@ func cookies(req *http.Request) map[string]string {
 	return cookies
 }
 
+// loginFailure is the ctx.failure payload of a login failure webhook:
+// {credentials_type, error_id, status_code, reason}. Receivers (for
+// example a fraud/Vanguard pipeline) should treat it as a signal only;
+// the webhook runs in the background and cannot alter the response.
+type loginFailure struct {
+	CredentialsType string `json:"credentials_type"`
+	ErrorID         string `json:"error_id,omitempty"`
+	StatusCode      int    `json:"status_code,omitempty"`
+	Reason          string `json:"reason,omitempty"`
+}
+
 func NewWebHook(r webHookDependencies, c *request.Config) *WebHook {
 	return &WebHook{deps: r, conf: c}
 }
@@ -148,6 +166,38 @@ func (e *WebHook) ExecuteLoginPostHook(_ http.ResponseWriter, req *http.Request,
 			RequestCookies: cookies(req),
 			Identity:       session.Identity,
 			Session:        session,
+		})
+	})
+}
+
+// ExecuteLoginFailureHook always dispatches asynchronously with the
+// response ignored, regardless of the configured response handling: a
+// failure webhook must never alter or delay the login response.
+func (e *WebHook) ExecuteLoginFailureHook(_ http.ResponseWriter, req *http.Request, flow *login.Flow, ct identity.CredentialsType, failure error) error {
+	conf := *e.conf
+	conf.CanInterrupt = false
+	conf.Response.Parse = false
+	conf.Response.Ignore = true
+	hook := &WebHook{deps: e.deps, conf: &conf}
+	f := &loginFailure{CredentialsType: string(ct)}
+	var rich interface {
+		ID() string
+		StatusCode() int
+		Reason() string
+	}
+	if errors.As(failure, &rich) {
+		f.ErrorID = rich.ID()
+		f.StatusCode = rich.StatusCode()
+		f.Reason = rich.Reason()
+	}
+	return otelx.WithSpan(req.Context(), "selfservice.hook.WebHook.ExecuteLoginFailureHook", func(ctx context.Context) error {
+		return hook.execute(ctx, &templateContext{
+			Flow:           flow,
+			RequestHeaders: req.Header,
+			RequestMethod:  req.Method,
+			RequestURL:     x.RequestURL(req).String(),
+			RequestCookies: cookies(req),
+			Failure:        f,
 		})
 	})
 }
@@ -544,7 +594,7 @@ func parseWebhookResponse(resp *http.Response, id *identity.Identity) (err error
 			return errors.New("error while parsing webhook response: got no validation errors")
 		}
 
-		return schema.NewValidationListError(validationErrs)
+		return schema.NewWebhookInterruptError(validationErrs)
 	}
 
 	return nil

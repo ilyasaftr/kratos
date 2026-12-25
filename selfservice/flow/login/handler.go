@@ -294,13 +294,17 @@ preLoginHook:
 		f.UI.SetCSRF(h.d.GenerateCSRFToken(r))
 	}
 
+	// Persist before the pre-hooks: an interrupting webhook's messages
+	// are rendered through WriteFlowError, which updates the flow. When
+	// the flow did not exist yet that update 404'd and the webhook
+	// messages were dropped.
+	if err := h.d.LoginFlowPersister().CreateLoginFlow(r.Context(), f); err != nil {
+		return nil, nil, err
+	}
+
 	if err := h.d.LoginHookExecutor().PreLoginHook(w, r, f); err != nil {
 		h.d.LoginFlowErrorHandler().WriteFlowError(w, r, f, "", node.DefaultGroup, err)
 		return f, sess, nil
-	}
-
-	if err := h.d.LoginFlowPersister().CreateLoginFlow(r.Context(), f); err != nil {
-		return nil, nil, err
 	}
 
 	// If the strategy supports fast login, we can attempt a fast path.

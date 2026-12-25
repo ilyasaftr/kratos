@@ -212,7 +212,9 @@ func (h *Handler) createBrowserRecoveryFlow(w http.ResponseWriter, r *http.Reque
 	}
 
 	if err := h.d.RecoveryExecutor().PreRecoveryHook(w, r, f); err != nil {
-		h.d.Writer().WriteError(w, r, err)
+		// Browser flows go to the error UI (JSON requests still get the
+		// error body, e.g. 400 webhook_flow_interrupted with messages).
+		h.d.SelfServiceErrorManager().Forward(r.Context(), w, r, err)
 		return
 	}
 

@@ -22,6 +22,10 @@ func (m *RegistryDefault) PreLoginHooks(ctx context.Context) ([]login.PreHookExe
 	return getHooks[login.PreHookExecutor](m, "", m.Config().SelfServiceFlowLoginBeforeHooks(ctx))
 }
 
+func (m *RegistryDefault) FailureLoginHooks(ctx context.Context) ([]login.FailureHookExecutor, error) {
+	return getHooks[login.FailureHookExecutor](m, "", m.Config().SelfServiceFlowLoginFailureHooks(ctx))
+}
+
 func (m *RegistryDefault) PostLoginHooks(ctx context.Context, credentialsType identity.CredentialsType) ([]login.PostHookExecutor, error) {
 	hooks, err := getHooks[login.PostHookExecutor](m, string(credentialsType), m.Config().SelfServiceFlowLoginAfterHooks(ctx, string(credentialsType)))
 	if err != nil {

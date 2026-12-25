@@ -1462,6 +1462,9 @@
                 "before": {
                   "$ref": "#/definitions/selfServiceBeforeLogin"
                 },
+                "failure": {
+                  "$ref": "#/definitions/selfServiceBeforeLogin"
+                },
                 "after": {
                   "$ref": "#/definitions/selfServiceAfterLogin"
                 }

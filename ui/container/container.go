@@ -183,6 +183,19 @@ func (c *Container) ParseError(group node.UiNodeGroup, err error) error {
 		case text.ErrIDIdentityDisabled:
 			c.AddMessage(group, text.NewErrorValidationIdentityDisabled())
 			return nil
+		case text.ErrIDWebhookFlowInterrupted:
+			// Surface every message the interrupting webhook returned,
+			// attached to its instance pointer when present.
+			if we := new(schema.WebhookInterruptError); errors.As(err, &we) {
+				for _, ve := range we.Validations {
+					pointer, _ := jsonschemax.JSONPointerToDotNotation(ve.InstancePtr)
+					for i := range ve.Messages {
+						c.AddMessage(group, &ve.Messages[i], pointer)
+					}
+				}
+				return nil
+			}
+			return err
 		case text.ErrIDLoginThrottled:
 			// The throttled error embeds a schema.ValidationError carrying
 			// message 4010012; surface it on the form instead of forwarding
