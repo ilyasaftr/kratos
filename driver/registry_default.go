@@ -5,6 +5,7 @@ package driver
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -557,6 +558,7 @@ func (m *RegistryDefault) Cipher(ctx context.Context) cipher.Cipher {
 }
 
 func (m *RegistryDefault) Hasher(ctx context.Context) hash.Hasher {
+	hash.SetMemoryLimit(m.Config().HasherMemoryLimit(ctx))
 	return m.passwordHasher.Get(func() hash.Hasher {
 		// PBKDF2-HMAC-SHA-512 is the only password hasher; config
 		// validation rejects every other hashers.algorithm value.
@@ -877,7 +879,58 @@ func (m *RegistryDefault) HTTPClient(_ context.Context, opts ...httpx.ResilientO
 			httpx.ResilientClientAllowInternalIPRequestsTo(m.Config().ClientHTTPPrivateIPExceptionURLs(contextx.RootContext)...),
 		)
 	}
-	return httpx.NewResilientClient(opts...)
+	client := httpx.NewResilientClient(opts...)
+	// Upstream v26.4.0 size limits: bound bodies of URL-loaded files and
+	// upstream responses (OIDC discovery/token/userinfo, Jsonnet mappers,
+	// webhooks) so a hostile or broken upstream cannot exhaust memory.
+	// 5 MiB general cap; callers needing tighter bounds (1 MiB token/
+	// userinfo/schema) already limit at their read site.
+	if client.HTTPClient != nil {
+		base := client.HTTPClient.Transport
+		if base == nil {
+			base = http.DefaultTransport
+		}
+		client.HTTPClient.Transport = &cappedBodyTransport{base: base, limit: 5 << 20}
+	}
+	return client
+}
+
+type cappedBodyTransport struct {
+	base  http.RoundTripper
+	limit int64
+}
+
+func (t *cappedBodyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.base.RoundTrip(req)
+	if err != nil || resp.Body == nil {
+		return resp, err
+	}
+	resp.Body = &cappedBody{ReadCloser: resp.Body, remaining: t.limit}
+	return resp, nil
+}
+
+type cappedBody struct {
+	io.ReadCloser
+	remaining int64
+}
+
+func (b *cappedBody) Read(p []byte) (int, error) {
+	if b.remaining <= 0 {
+		// Probe one byte: a body exactly at the limit ends cleanly,
+		// anything beyond is an error instead of silent truncation.
+		var one [1]byte
+		n, err := b.ReadCloser.Read(one[:])
+		if n > 0 {
+			return 0, errors.New("upstream response body exceeds size limit")
+		}
+		return 0, err
+	}
+	if int64(len(p)) > b.remaining {
+		p = p[:b.remaining]
+	}
+	n, err := b.ReadCloser.Read(p)
+	b.remaining -= int64(n)
+	return n, err
 }
 
 func (m *RegistryDefault) SetContextualizer(ctxer contextx.Contextualizer) {

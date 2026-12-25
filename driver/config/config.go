@@ -94,6 +94,7 @@ const (
 	ViperKeyPublicBaseURL                                    = "serve.public.base_url"
 	ViperKeyAdminBaseURL                                     = "serve.admin.base_url"
 	ViperKeySessionLifespan                                  = "session.lifespan"
+	ViperKeySessionMaxActivePerIdentity                      = "session.max_active_sessions_per_identity"
 	ViperKeySessionSameSite                                  = "session.cookie.same_site"
 	ViperKeySessionSecure                                    = "session.cookie.secure"
 	ViperKeySessionDomain                                    = "session.cookie.domain"
@@ -164,6 +165,7 @@ const (
 	ViperKeyDefaultIdentitySchemaID                          = "identity.default_schema_id"
 	ViperKeyIdentitySchemas                                  = "identity.schemas"
 	ViperKeyHasherAlgorithm                                  = "hashers.algorithm"
+	ViperKeyHasherMemoryLimit                                = "hashers.memory_limit"
 	ViperKeyHasherPbkdf2ConfigIterations                     = "hashers.pbkdf2.iterations"
 	ViperKeyHasherPbkdf2ConfigSaltLength                     = "hashers.pbkdf2.salt_length"
 	ViperKeyHasherPbkdf2ConfigKeyLength                      = "hashers.pbkdf2.key_length"
@@ -399,6 +401,9 @@ func New(ctx context.Context, l *logrusx.Logger, stdOutOrErr io.Writer, ctxer co
 	c = NewCustom(l, p, stdOutOrErr, ctxer)
 
 	if !p.SkipValidation() {
+		if err := c.validateOIDCProviders(ctx); err != nil {
+			return nil, err
+		}
 		if err := c.validateIdentitySchemas(ctx); err != nil {
 			return nil, err
 		}
@@ -577,6 +582,43 @@ func (p *Config) HasherPbkdf2(ctx context.Context) *Pbkdf2 {
 func (p *Config) validateHasher(ctx context.Context) error {
 	if alg := p.HasherPasswordHashingAlgorithm(ctx); alg != "pbkdf2" {
 		return errors.Errorf("unknown `hashers.algorithm` %q: the only supported value is `pbkdf2` (PBKDF2-HMAC-SHA-512)", alg)
+	}
+	return nil
+}
+
+// validateOIDCProviders rejects duplicate OIDC provider IDs at config load
+// (upstream v26.4.22): silently using the first provider with a duplicated
+// ID is a config footgun. SAML providers are not configured in this fork.
+func (p *Config) validateOIDCProviders(ctx context.Context) error {
+	raw := p.GetProvider(ctx).Get("selfservice.methods.oidc.config.providers")
+	if raw == nil {
+		return nil
+	}
+	// Decode generically: koanf may hand back []any of maps, typed slices,
+	// or JSON depending on the config source.
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return nil
+	}
+	var providers []struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(encoded, &providers); err != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var dupes []string
+	for _, provider := range providers {
+		if provider.ID == "" {
+			continue
+		}
+		if seen[provider.ID] {
+			dupes = append(dupes, provider.ID)
+		}
+		seen[provider.ID] = true
+	}
+	if len(dupes) > 0 {
+		return errors.Errorf("invalid_configuration: duplicate OIDC provider id(s) %v in selfservice.methods.oidc.config.providers", dupes)
 	}
 	return nil
 }
@@ -1041,6 +1083,28 @@ func (p *Config) SelfServiceFlowRecoveryUI(ctx context.Context) *url.URL {
 // SessionLifespan returns time.Hour*24 when the value is not set.
 func (p *Config) SessionLifespan(ctx context.Context) time.Duration {
 	return p.GetProvider(ctx).DurationF(ViperKeySessionLifespan, time.Hour*24)
+}
+
+// SessionMaxActivePerIdentity caps active sessions per identity
+// (upstream v26.4.31: max 500, oldest evicted). 0 disables the cap.
+func (p *Config) SessionMaxActivePerIdentity(ctx context.Context) int {
+	v := p.GetProvider(ctx).IntF(ViperKeySessionMaxActivePerIdentity, 500)
+	if v < 0 {
+		return 500
+	}
+	return v
+}
+
+// HasherMemoryLimit bounds concurrent password-hashing memory in bytes
+// (upstream v26.4.24 hashers.memory_limit). PBKDF2 itself is small; the
+// limiter accounts a fixed unit per operation, so this also bounds
+// hashing concurrency/CPU. 0 disables.
+func (p *Config) HasherMemoryLimit(ctx context.Context) int64 {
+	v := int64(p.GetProvider(ctx).IntF(ViperKeyHasherMemoryLimit, 256<<20))
+	if v < 0 {
+		return 256 << 20
+	}
+	return v
 }
 
 // OrganizationSessionLifespan returns the effective session lifespan for a

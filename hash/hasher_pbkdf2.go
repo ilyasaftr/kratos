@@ -48,6 +48,12 @@ func (h *Pbkdf2) Generate(ctx context.Context, password []byte) (_ []byte, err e
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
+	SetMemoryLimit(h.c.Config().HasherMemoryLimit(ctx))
+	release, err := acquireHashSlot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	key, err := pbkdf2.Key(sha512.New, string(password), salt, int(conf.Iterations), int(conf.KeyLength))
 	if err != nil {
 		return nil, errors.WithStack(err)

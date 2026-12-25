@@ -2726,6 +2726,13 @@
       "title": "Hashing Algorithm Configuration",
       "type": "object",
       "properties": {
+        "memory_limit": {
+          "title": "Password Hashing Memory Limit (bytes)",
+          "description": "Bounds concurrent password-hashing memory; operations wait up to 5 seconds for budget, then are rejected. 0 disables.",
+          "type": "integer",
+          "minimum": 0,
+          "default": 268435456
+        },
         "algorithm": {
           "title": "Password hashing algorithm",
           "description": "PBKDF2-HMAC-SHA-512 is the only supported password hashing algorithm (CNSA-2.0-aligned).",
@@ -2861,6 +2868,13 @@
             }
           },
           "additionalProperties": false
+        },
+        "max_active_sessions_per_identity": {
+          "title": "Maximum Active Sessions Per Identity",
+          "description": "Caps active sessions per identity; issuing a session beyond the cap deletes the oldest sessions first. 0 disables the cap.",
+          "type": "integer",
+          "minimum": 0,
+          "default": 500
         },
         "lifespan": {
           "title": "Session Lifespan",

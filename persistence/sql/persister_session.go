@@ -325,8 +325,48 @@ func (p *Persister) UpsertSession(ctx context.Context, s *session.Session) (err 
 			}
 		}
 
-		return nil
+		return p.enforceSessionCap(ctx, tx, s)
 	}))
+}
+
+// enforceSessionCap bounds active sessions per identity (upstream
+// v26.4.31: max 500, oldest deleted). Synchronous oldest-first eviction of
+// the excess, at most 100 rows per issuance so a large backlog converges
+// over subsequent logins instead of one huge delete. The just-created
+// session is never evicted. session.max_active_sessions_per_identity=0
+// disables.
+func (p *Persister) enforceSessionCap(ctx context.Context, tx *pop.Connection, created *session.Session) error {
+	limit := p.r.Config().SessionMaxActivePerIdentity(ctx)
+	if limit <= 0 {
+		return nil
+	}
+	count, err := tx.Where("identity_id = ? AND nid = ? AND active = ?", created.IdentityID, created.NID, true).Count(new(session.Session))
+	if err != nil {
+		return sqlcon.HandleError(err)
+	}
+	excess := count - limit
+	if excess <= 0 {
+		return nil
+	}
+	if excess > 100 {
+		excess = 100
+	}
+	var oldest []session.Session
+	if err := tx.Where("identity_id = ? AND nid = ? AND active = ? AND id != ?", created.IdentityID, created.NID, true, created.ID).
+		Order("issued_at asc").Limit(excess).All(&oldest); err != nil {
+		return sqlcon.HandleError(err)
+	}
+	ids := make([]uuid.UUID, 0, len(oldest))
+	for _, o := range oldest {
+		ids = append(ids, o.ID)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	if _, err := tx.RawQuery("DELETE FROM sessions WHERE id IN (?) AND nid = ?", ids, created.NID).ExecWithCount(); err != nil {
+		return sqlcon.HandleError(err)
+	}
+	return nil
 }
 
 // DeleteSession permanently deletes a single session. Returns
