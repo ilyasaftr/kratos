@@ -2001,6 +2001,16 @@
                       },
                       "type": "object",
                       "required": ["display_name", "id"]
+                    },
+                    "aal2": {
+                                          "type": "string",
+                                          "title": "Passkey AAL2 Mode",
+                                          "description": "Controls whether a passkey login can reach AAL2. With `never` (the default) every passkey login stays at AAL1. With `if_user_verified`, a login whose validated assertion carries the user verification flag (biometrics or PIN, on top of possession of the authenticator) is recorded at AAL2; an assertion without user verification stays at AAL1. AAL2 here is about user verification in the ceremony, not about the credential algorithm: it applies equally to every offered algorithm, from ES256 to ML-DSA-87. Registration and adding a passkey in settings always stay at AAL1.",
+                                          "enum": [
+                                                                "never",
+                                                                "if_user_verified"
+                                          ],
+                                          "default": "never"
                     }
                   },
                   "additionalProperties": false
@@ -3100,6 +3110,12 @@
           "title": "Require server-issued ID token nonces on native flows",
           "description": "If enabled, native (API) login and registration flow creation responses include a server-issued id_token_nonce. The client must pass that nonce to the OpenID Connect provider when requesting an ID token, and a submitted ID token is only accepted if its nonce claim matches the nonce issued for that flow, exactly once. Browser flows are unaffected. Only enable this once native clients send the server-issued nonce to the provider; clients that still generate their own nonce will be rejected.",
           "default": false
+        },
+        "webauthn_reject_cross_origin": {
+                  "type": "boolean",
+                  "title": "Reject cross-origin WebAuthn and passkey ceremonies",
+                  "description": "If true (the default), WebAuthn and passkey ceremonies whose clientDataJSON carries `crossOrigin: true` (an embedded, cross-origin context) are rejected. Set to false only to explicitly allow cross-origin ceremonies, for example when the login UI is embedded in a cross-origin iframe. The default is true so that cross-origin ceremonies stay rejected unless an operator opts in to allowing them.",
+                  "default": true
         }
       },
       "additionalProperties": false
